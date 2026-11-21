@@ -1,0 +1,6 @@
+{
+  "name": "Institute Learning Portal",
+  "description": "Institute Learning Portal with Super Admin, Staff, and Student RBAC, protected Google Drive materials (PDF, PPT, DOCX), randomized online MCQ tests, auto-validation, Practice review, Reexamination access, daily welcome wishes with achievements, and Google Sheet sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

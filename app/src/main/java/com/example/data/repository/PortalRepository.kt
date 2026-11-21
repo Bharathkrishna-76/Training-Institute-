@@ -1,0 +1,1595 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.R
+import com.example.data.firebase.OperationType
+import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.ActivityLog
+import com.example.data.model.Course
+import com.example.data.model.CourseMaterial
+import com.example.data.model.ExamAutoValidationReport
+import com.example.data.model.ExamValidationEngine
+import com.example.data.model.ParsedMcq
+import com.example.data.model.MaterialFileType
+import com.example.data.model.StaffMember
+import com.example.data.model.StudentRecord
+import com.example.data.model.TestMode
+import com.example.data.model.TestQuestion
+import com.example.data.model.TestResult
+import com.example.data.model.UserRole
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.WriteBatch
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class PortalRepository(
+  private val db: FirebaseFirestore,
+  private val auth: FirebaseAuth = Firebase.auth,
+) {
+  constructor(context: Context) : this(
+    FirebaseFirestore.getInstance(
+      context.applicationContext.getString(R.string.firestore_database_id)
+    )
+  )
+
+  private fun requireUserId(): String =
+    auth.currentUser?.uid
+      ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+  // --- STUDENT QUERIES & FIRST-TIME PROFILE SETUP ---
+
+  fun observeMyStudentRecord(email: String): Flow<StudentRecord?> = flow {
+    val uid = requireUserId()
+    val emailLower = email.trim().lowercase()
+    require(emailLower.isNotBlank()) { "Student email must not be blank" }
+    val path = "students"
+    emitAll(
+      db.collection(path)
+        .whereEqualTo("email", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            StudentRecord::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).firstOrNull()
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun completeFirstTimeProfileSetup(
+    studentId: String,
+    studentEmail: String,
+    fullName: String,
+    phone: String,
+  ): Result<Unit> {
+    val cleanName = fullName.trim()
+    val cleanPhone = phone.trim()
+    if (cleanName.length !in 2..100) {
+      return Result.failure(IllegalArgumentException("Full name must be 2 to 100 characters"))
+    }
+    if (cleanPhone.length > 30) {
+      return Result.failure(IllegalArgumentException("Phone number must be 30 characters or less"))
+    }
+    val docPath = "students/$studentId"
+    return try {
+      val uid = requireUserId()
+      require(studentId.isNotBlank()) { "Student ID must not be blank" }
+      val batch = db.batch()
+      batch.update(
+        db.collection("students").document(studentId),
+        mapOf(
+          "fullName" to cleanName,
+          "phone" to cleanPhone,
+          "profileCompleted" to true,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.update(
+        db.collection("users").document(uid),
+        mapOf(
+          "displayName" to cleanName,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+
+      logActivity(
+        actorRole = UserRole.STUDENT,
+        actorName = cleanName,
+        studentId = studentId,
+        studentEmail = studentEmail,
+        action = "PROFILE_SETUP",
+        details = "Completed first-login profile setup",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  fun observeEnrolledCourses(email: String): Flow<List<Course>> = flow {
+    val uid = requireUserId()
+    val emailLower = email.trim().lowercase()
+    require(emailLower.isNotBlank()) { "Student email must not be blank" }
+    val path = "courses"
+    emitAll(
+      db.collection(path)
+        .whereArrayContains("enrolledEmails", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            Course::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedBy { it.code.lowercase() }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeCourseMaterialsForStudent(
+    courseId: String,
+    email: String,
+  ): Flow<List<CourseMaterial>> = flow {
+    val uid = requireUserId()
+    val emailLower = email.trim().lowercase()
+    require(courseId.isNotBlank() && emailLower.isNotBlank()) { "Course ID and email required" }
+    val path = "courses/$courseId/materials"
+    emitAll(
+      db.collection("courses").document(courseId).collection("materials")
+        .whereArrayContains("enrolledEmails", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            CourseMaterial::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun fetchStudentExamQuestions(
+    courseId: String,
+    studentEmail: String,
+    testMode: TestMode,
+  ): Result<List<TestQuestion>> {
+    val path = "test_questions"
+    return try {
+      requireUserId()
+      val emailLower = studentEmail.trim().lowercase()
+      val snap = db.collection(path)
+        .whereArrayContains("enrolledEmails", emailLower)
+        .get()
+        .await()
+      val questions = snap.toObjects(
+        TestQuestion::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      ).filter { it.courseId == courseId && it.appliesTo(testMode) }
+      Result.success(questions)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun submitTestResult(
+    student: StudentRecord,
+    course: Course,
+    testMode: TestMode,
+    report: ExamAutoValidationReport,
+    durationSeconds: Long,
+  ): Result<Unit> {
+    val docRef = db.collection("test_results").document()
+    return try {
+      val uid = requireUserId()
+      val nowMillis = System.currentTimeMillis()
+      val emailLower = student.email.trim().lowercase()
+
+      val payload = mapOf(
+        "studentId" to student.id.ifBlank { "admin_test" },
+        "studentUid" to uid,
+        "studentName" to student.fullName.trim().ifBlank { "Student" }.take(100),
+        "studentEmail" to emailLower.ifBlank { "student@portal.local" }.take(150),
+        "enrollmentNumber" to student.enrollmentNumber.trim().ifBlank { "ENR-001" }.take(40),
+        "courseId" to course.id,
+        "courseCode" to course.code.take(30),
+        "courseTitle" to course.title.take(120),
+        "testMode" to testMode.name,
+        "totalQuestions" to report.totalQuestions,
+        "correctAnswers" to report.correctAnswers,
+        "wrongAnswers" to report.wrongAnswers,
+        "unansweredCount" to report.unansweredCount,
+        "scorePercent" to report.scorePercent,
+        "passingScorePercent" to report.passingScorePercent,
+        "passed" to report.passed,
+        "timedOut" to report.timedOut,
+        "autoValidated" to true,
+        "questionReviews" to report.reviewLines.take(500),
+        "durationSeconds" to durationSeconds.coerceAtLeast(0L),
+        "submittedAtMillis" to nowMillis,
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+
+      val batch = db.batch()
+      batch.set(docRef, payload)
+      if (student.id.isNotBlank()) {
+        val studentDoc = db.collection("students").document(student.id)
+        val studentExists = try {
+          studentDoc.get().await().exists()
+        } catch (_: Exception) {
+          false
+        }
+        if (studentExists) {
+          val studentUpdate = mutableMapOf<String, Any>(
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+          when (testMode) {
+            TestMode.PRACTICE -> {
+              studentUpdate["practiceAttemptsUsed"] = student.practiceAttemptsUsed + 1
+            }
+            TestMode.FINAL -> {
+              studentUpdate["finalAttemptsUsed"] = student.finalAttemptsUsed + 1
+            }
+            TestMode.REEXAM -> {
+              studentUpdate["reexamAttemptsUsed"] = student.reexamAttemptsUsed + 1
+              studentUpdate["reexamEnabled"] = false
+            }
+          }
+          batch.update(studentDoc, studentUpdate)
+        }
+      }
+      batch.commit().await()
+
+      logActivity(
+        actorRole = UserRole.STUDENT,
+        actorName = student.fullName,
+        studentId = student.id,
+        studentEmail = emailLower,
+        action = if (report.timedOut) "AUTO_SUBMIT_TEST" else "SUBMIT_TEST",
+        details = "Auto-validated ${testMode.label} for ${course.code} (${report.totalQuestions} Qs" +
+          if (report.timedOut) ", timer expired)" else ")",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  // --- ADMIN & STAFF SHARED QUERIES ---
+
+  fun observeAllStudents(): Flow<List<StudentRecord>> = flow {
+    val uid = requireUserId()
+    val path = "students"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            StudentRecord::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedBy { it.fullName.lowercase() }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeAllCourses(): Flow<List<Course>> = flow {
+    val uid = requireUserId()
+    val path = "courses"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            Course::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedBy { it.code.lowercase() }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeAllMaterialsForCourse(courseId: String): Flow<List<CourseMaterial>> = flow {
+    val uid = requireUserId()
+    require(courseId.isNotBlank()) { "Course ID required" }
+    val path = "courses/$courseId/materials"
+    emitAll(
+      db.collection("courses").document(courseId).collection("materials")
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            CourseMaterial::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeAllTestQuestions(): Flow<List<TestQuestion>> = flow {
+    val uid = requireUserId()
+    val path = "test_questions"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            TestQuestion::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeAllTestResults(): Flow<List<TestResult>> = flow {
+    val uid = requireUserId()
+    val path = "test_results"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            TestResult::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedByDescending { it.submittedAtMillis }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  fun observeActivityLogs(): Flow<List<ActivityLog>> = flow {
+    val uid = requireUserId()
+    val path = "activity_logs"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            ActivityLog::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            .take(150)
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  // --- ADMIN & STAFF: ADD / DELETE TEST QUESTIONS ---
+
+  suspend fun addTestQuestion(
+    course: Course,
+    testMode: TestMode,
+    questionText: String,
+    options: List<String>,
+    correctOptionIndex: Int,
+    actorRole: UserRole,
+    actorName: String,
+    includeInPractice: Boolean = (testMode == TestMode.PRACTICE),
+    includeInFinal: Boolean = (testMode != TestMode.PRACTICE),
+  ): Result<Unit> {
+    val cleanQuestion = questionText.trim()
+    val cleanOptions = options.map { it.trim() }
+    val validationError = ExamValidationEngine.validateNewQuestion(cleanQuestion, cleanOptions, correctOptionIndex)
+    if (validationError != null) {
+      return Result.failure(IllegalArgumentException(validationError))
+    }
+
+    val effPractice = if (!includeInPractice && !includeInFinal) testMode == TestMode.PRACTICE else includeInPractice
+    val effFinal = if (!includeInPractice && !includeInFinal) testMode != TestMode.PRACTICE else includeInFinal
+
+    val docRef = db.collection("test_questions").document()
+    return try {
+      val uid = requireUserId()
+      val courseRef = db.collection("courses").document(course.id)
+      val latestCourseSnap = courseRef.get().await()
+      val enrolled = (latestCourseSnap.get("enrolledEmails") as? List<*>)
+        ?.filterIsInstance<String>()
+        ?.take(200)
+        ?: course.enrolledEmails.take(200)
+
+      val payload = mapOf(
+        "courseId" to course.id,
+        "courseCode" to course.code.take(30),
+        "testMode" to testMode.name,
+        "includeInPractice" to effPractice,
+        "includeInFinal" to effFinal,
+        "questionText" to cleanQuestion,
+        "options" to cleanOptions,
+        "correctOptionIndex" to correctOptionIndex,
+        "enrolledEmails" to enrolled,
+        "createdByUid" to uid,
+        "createdByName" to actorName.trim().ifBlank { "Faculty" }.take(100),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      val courseUpdates = mutableMapOf<String, Any>(
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (effPractice) {
+        courseUpdates["practiceQuestionCount"] = FieldValue.increment(1L)
+      }
+      if (effFinal) {
+        courseUpdates["finalQuestionCount"] = FieldValue.increment(1L)
+      }
+
+      val batch = db.batch()
+      batch.set(docRef, payload)
+      batch.update(courseRef, courseUpdates)
+      batch.commit().await()
+
+      val modeDesc = when {
+        effPractice && effFinal -> "Practice & Final Exam"
+        effPractice -> "Practice Test"
+        else -> testMode.label
+      }
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "ADD_TEST_QUESTION",
+        details = "Added $modeDesc MCQ to ${course.code}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun addBulkTestQuestions(
+    course: Course,
+    questions: List<ParsedMcq>,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Int> {
+    if (questions.isEmpty()) {
+      return Result.failure(IllegalArgumentException("No valid questions to import."))
+    }
+    if (!includeInPractice && !includeInFinal) {
+      return Result.failure(IllegalArgumentException("Please enable Practice Test, Final Exam, or both."))
+    }
+    return try {
+      val uid = requireUserId()
+      val courseRef = db.collection("courses").document(course.id)
+      val latestCourseSnap = courseRef.get().await()
+      val enrolled = (latestCourseSnap.get("enrolledEmails") as? List<*>)
+        ?.filterIsInstance<String>()
+        ?.take(200)
+        ?: course.enrolledEmails.take(200)
+
+      val testMode = when {
+        includeInFinal && !includeInPractice -> TestMode.FINAL.name
+        includeInPractice && !includeInFinal -> TestMode.PRACTICE.name
+        else -> TestMode.PRACTICE.name
+      }
+
+      val chunks = questions.chunked(300)
+      for (chunk in chunks) {
+        val batch = db.batch()
+        for (q in chunk) {
+          val docRef = db.collection("test_questions").document()
+          val payload = mapOf(
+            "courseId" to course.id,
+            "courseCode" to course.code.take(30),
+            "testMode" to testMode,
+            "includeInPractice" to includeInPractice,
+            "includeInFinal" to includeInFinal,
+            "questionText" to q.questionText.trim(),
+            "options" to q.options.map { it.trim() },
+            "correctOptionIndex" to q.correctOptionIndex,
+            "enrolledEmails" to enrolled,
+            "createdByUid" to uid,
+            "createdByName" to actorName.trim().ifBlank { "Faculty" }.take(100),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+          batch.set(docRef, payload)
+        }
+        batch.commit().await()
+      }
+
+      // Update question counts on course
+      val courseUpdates = mutableMapOf<String, Any>(
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (includeInPractice) {
+        courseUpdates["practiceQuestionCount"] = FieldValue.increment(questions.size.toLong())
+      }
+      if (includeInFinal) {
+        courseUpdates["finalQuestionCount"] = FieldValue.increment(questions.size.toLong())
+      }
+      courseRef.update(courseUpdates).await()
+
+      val modeDesc = when {
+        includeInPractice && includeInFinal -> "Both Practice & Final Exam"
+        includeInPractice -> "Practice Test"
+        else -> "Final Exam"
+      }
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "BULK_UPLOAD_MCQS",
+        details = "Uploaded ${questions.size} MCQ(s) to ${course.code} ($modeDesc)",
+      )
+      Result.success(questions.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, "test_questions")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateQuestionExamInclusion(
+    question: TestQuestion,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Unit> {
+    if (!includeInPractice && !includeInFinal) {
+      return Result.failure(IllegalArgumentException("Keep the question in Practice or Final Exam."))
+    }
+    val docPath = "test_questions/${question.id}"
+    return try {
+      requireUserId()
+      val nextMode = when {
+        question.parsedMode == TestMode.REEXAM && includeInFinal -> TestMode.REEXAM.name
+        includeInFinal && !includeInPractice -> TestMode.FINAL.name
+        includeInPractice && !includeInFinal -> TestMode.PRACTICE.name
+        else -> question.parsedMode.name
+      }
+      db.collection("test_questions").document(question.id)
+        .update(
+          mapOf(
+            "testMode" to nextMode,
+            "includeInPractice" to includeInPractice,
+            "includeInFinal" to includeInFinal,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      recomputeCourseQuestionCounts(question.courseId)
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "UPDATE_QUESTION_MODE",
+        details = "${question.courseCode}: Practice=${if (includeInPractice) "ON" else "OFF"}, Final=${if (includeInFinal) "ON" else "OFF"}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun setFinalExamQuestionsForCourse(
+    course: Course,
+    selectedFinalQuestionIds: Set<String>,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Int> {
+    val docPath = "courses/${course.id}"
+    return try {
+      requireUserId()
+      val snap = db.collection("test_questions")
+        .whereEqualTo("courseId", course.id)
+        .get()
+        .await()
+
+      val questions = snap.toObjects(
+        TestQuestion::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      )
+      var practiceCount = 0L
+      var finalCount = 0L
+
+      val updates = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+      for (doc in snap.documents) {
+        val q = questions.firstOrNull { it.id == doc.id } ?: continue
+        val nextFinal = doc.id in selectedFinalQuestionIds
+        val curPractice = q.isIncludedInPractice()
+        val nextPractice = if (!nextFinal && !curPractice) true else curPractice
+        if (nextPractice) practiceCount++
+        if (nextFinal) finalCount++
+
+        if (nextFinal != q.includeInFinal || nextPractice != q.includeInPractice) {
+          val nextMode = when {
+            q.parsedMode == TestMode.REEXAM && nextFinal -> TestMode.REEXAM.name
+            nextFinal && !nextPractice -> TestMode.FINAL.name
+            nextPractice && !nextFinal -> TestMode.PRACTICE.name
+            else -> q.parsedMode.name
+          }
+          updates.add(
+            doc.reference to mapOf(
+              "testMode" to nextMode,
+              "includeInPractice" to nextPractice,
+              "includeInFinal" to nextFinal,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+        }
+      }
+
+      updates.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { (ref, map) -> batch.update(ref, map) }
+        batch.commit().await()
+      }
+
+      db.collection("courses").document(course.id)
+        .update(
+          mapOf(
+            "practiceQuestionCount" to practiceCount,
+            "finalQuestionCount" to finalCount,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "SELECT_FINAL_QUESTIONS",
+        details = "Selected ${finalCount.toInt()} Final Exam question(s) for ${course.code}",
+      )
+      Result.success(finalCount.toInt())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  private suspend fun recomputeCourseQuestionCounts(courseId: String) {
+    if (courseId.isBlank()) return
+    val courseRef = db.collection("courses").document(courseId)
+    if (!courseRef.get().await().exists()) return
+    val snap = db.collection("test_questions")
+      .whereEqualTo("courseId", courseId)
+      .get()
+      .await()
+    val questions = snap.toObjects(
+      TestQuestion::class.java,
+      DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+    )
+    val practiceCount = questions.count { it.isIncludedInPractice() }.toLong()
+    val finalCount = questions.count { it.isIncludedInFinal() }.toLong()
+    courseRef.update(
+      mapOf(
+        "practiceQuestionCount" to practiceCount,
+        "finalQuestionCount" to finalCount,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+    ).await()
+  }
+
+  suspend fun deleteTestQuestion(question: TestQuestion): Result<Unit> {
+    val docPath = "test_questions/${question.id}"
+    return try {
+      requireUserId()
+      db.collection("test_questions").document(question.id).delete().await()
+      recomputeCourseQuestionCounts(question.courseId)
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  // --- ADMIN & STAFF: GRANT EXAM PERMISSIONS & DEACTIVATE STUDENT ---
+
+  suspend fun updateStudentTestPermissions(
+    student: StudentRecord,
+    practiceTestEnabled: Boolean,
+    finalTestEnabled: Boolean,
+    practiceQuestionLimit: Int = student.practiceQuestionLimit,
+    practiceTimeLimitMinutes: Int = student.practiceTimeLimitMinutes,
+    finalQuestionLimit: Int = student.finalQuestionLimit,
+    finalTimeLimitMinutes: Int = student.finalTimeLimitMinutes,
+    passingScorePercent: Int = student.passingScorePercent,
+    practiceAllowMultiple: Boolean = student.practiceAllowMultiple,
+    reexamEnabled: Boolean = student.reexamEnabled,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Unit> {
+    val docPath = "students/${student.id}"
+    return try {
+      requireUserId()
+      require(student.id.isNotBlank()) { "Student ID required" }
+      val pQty = practiceQuestionLimit.coerceIn(0, 500)
+      val pMin = practiceTimeLimitMinutes.coerceIn(0, 300)
+      val fQty = finalQuestionLimit.coerceIn(0, 500)
+      val fMin = finalTimeLimitMinutes.coerceIn(0, 300)
+      val passThreshold = passingScorePercent.coerceIn(10, 100)
+
+      db.collection("students").document(student.id)
+        .update(
+          mapOf(
+            "practiceTestEnabled" to practiceTestEnabled,
+            "finalTestEnabled" to finalTestEnabled,
+            "practiceQuestionLimit" to pQty,
+            "practiceTimeLimitMinutes" to pMin,
+            "finalQuestionLimit" to fQty,
+            "finalTimeLimitMinutes" to fMin,
+            "passingScorePercent" to passThreshold,
+            "practiceAllowMultiple" to practiceAllowMultiple,
+            "reexamEnabled" to reexamEnabled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      val pMode = if (practiceAllowMultiple) "Multi-Attempt" else "1-Time"
+      val pDesc = if (practiceTestEnabled) {
+        "ON [$pMode] (${if (pQty > 0) "$pQty Qs" else "All Qs"}, ${if (pMin > 0) "${pMin}m" else "Untimed"})"
+      } else {
+        "OFF"
+      }
+      val fDesc = if (finalTestEnabled) {
+        "ON (${if (fQty > 0) "$fQty Qs" else "All Qs"}, ${if (fMin > 0) "${fMin}m" else "Untimed"})"
+      } else {
+        "OFF"
+      }
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = student.id,
+        studentEmail = student.email,
+        action = "UPDATE_TEST_ACCESS",
+        details = "${student.fullName}: Practice=$pDesc, Final=$fDesc, Reexam=${if (reexamEnabled) "ON" else "OFF"}, Pass>=$passThreshold%",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun resetStudentPracticeAttempt(
+    student: StudentRecord,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Unit> {
+    val docPath = "students/${student.id}"
+    return try {
+      requireUserId()
+      require(student.id.isNotBlank()) { "Student ID required" }
+      db.collection("students").document(student.id)
+        .update(
+          mapOf(
+            "practiceAttemptsUsed" to 0,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = student.id,
+        studentEmail = student.email,
+        action = "RESET_PRACTICE_ATTEMPT",
+        details = "Reset 1-Time Practice Test quota for ${student.fullName}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun grantReexaminationToStudents(
+    students: List<StudentRecord>,
+    finalQuestionLimit: Int? = null,
+    finalTimeLimitMinutes: Int? = null,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Int> {
+    if (students.isEmpty()) {
+      return Result.failure(IllegalArgumentException("Select at least 1 student for Reexamination"))
+    }
+    return try {
+      requireUserId()
+      val batch = db.batch()
+      val validStudents = students.filter { it.id.isNotBlank() && it.active }
+      if (validStudents.isEmpty()) {
+        return Result.failure(IllegalArgumentException("No active students selected for Reexamination"))
+      }
+
+      for (student in validStudents) {
+        val updates = mutableMapOf<String, Any>(
+          "reexamEnabled" to true,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (finalQuestionLimit != null) {
+          updates["finalQuestionLimit"] = finalQuestionLimit.coerceIn(0, 500)
+        }
+        if (finalTimeLimitMinutes != null) {
+          updates["finalTimeLimitMinutes"] = finalTimeLimitMinutes.coerceIn(0, 300)
+        }
+        batch.update(db.collection("students").document(student.id), updates)
+      }
+      batch.commit().await()
+
+      val namesPreview = validStudents.take(3).joinToString(", ") { it.fullName } +
+        if (validStudents.size > 3) " +${validStudents.size - 3} more" else ""
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = validStudents.firstOrNull()?.id.orEmpty(),
+        studentEmail = validStudents.firstOrNull()?.email.orEmpty(),
+        action = "GRANT_REEXAMINATION",
+        details = "Granted Reexamination access to ${validStudents.size} student(s): $namesPreview",
+      )
+      Result.success(validStudents.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "students")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deactivateStudent(
+    student: StudentRecord,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Unit> {
+    val docPath = "students/${student.id}"
+    return try {
+      requireUserId()
+      require(student.id.isNotBlank()) { "Student ID required" }
+      db.collection("students").document(student.id)
+        .update(
+          mapOf(
+            "active" to false,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = student.id,
+        studentEmail = student.email,
+        action = "DEACTIVATE_STUDENT",
+        details = "Deactivated student ${student.fullName} (${student.enrollmentNumber})",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  // --- SUPER ADMIN ONLY: STAFF MANAGEMENT ---
+
+  fun observeAllStaff(): Flow<List<StaffMember>> = flow {
+    val uid = requireUserId()
+    val path = "staff"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            StaffMember::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedBy { it.fullName.lowercase() }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, path, uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun addStaffMember(
+    fullName: String,
+    email: String,
+    department: String,
+    designation: String,
+  ): Result<Unit> {
+    val cleanName = fullName.trim()
+    val cleanEmail = email.trim().lowercase()
+    val cleanDept = department.trim()
+    val cleanDesig = designation.trim()
+
+    if (cleanName.length !in 2..100) {
+      return Result.failure(IllegalArgumentException("Staff name must be 2 to 100 characters"))
+    }
+    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
+      return Result.failure(IllegalArgumentException("Enter a valid Google email"))
+    }
+    if (cleanDept.isBlank() || cleanDesig.isBlank()) {
+      return Result.failure(IllegalArgumentException("Department and designation are required"))
+    }
+
+    val staffDocId = emailToKey(cleanEmail)
+    val docRef = db.collection("staff").document(staffDocId)
+    return try {
+      val uid = requireUserId()
+      val payload = mapOf(
+        "fullName" to cleanName,
+        "email" to cleanEmail,
+        "department" to cleanDept.take(80),
+        "designation" to cleanDesig.take(80),
+        "active" to true,
+        "createdBy" to uid,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        studentId = "",
+        studentEmail = "",
+        action = "CREATE_STAFF",
+        details = "Added staff $cleanName ($cleanEmail)",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun toggleStaffActive(staff: StaffMember, active: Boolean): Result<Unit> {
+    val docPath = "staff/${staff.id}"
+    return try {
+      requireUserId()
+      db.collection("staff").document(staff.id)
+        .update(
+          mapOf(
+            "active" to active,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteStaffMember(staffId: String): Result<Unit> {
+    val docPath = "staff/$staffId"
+    return try {
+      requireUserId()
+      db.collection("staff").document(staffId).delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  // --- SUPER ADMIN ONLY: STUDENT CREATE, EDIT, LICENSE, DELETE ---
+
+  suspend fun addStudent(
+    fullName: String,
+    email: String,
+    phone: String,
+    batchName: String,
+    enrollmentNumber: String,
+    assignedCourseIds: List<String>,
+    licenseExpiryMillis: Long,
+    active: Boolean = true,
+  ): Result<Unit> {
+    val cleanName = fullName.trim()
+    val cleanEmail = email.trim().lowercase()
+    val cleanPhone = phone.trim()
+    val cleanBatch = batchName.trim()
+    val cleanEnroll = enrollmentNumber.trim()
+
+    if (cleanName.length !in 2..100) {
+      return Result.failure(IllegalArgumentException("Name must be 2 to 100 characters"))
+    }
+    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
+      return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
+    }
+    if (cleanEnroll.length !in 1..40) {
+      return Result.failure(IllegalArgumentException("Enrollment number is required"))
+    }
+    if (licenseExpiryMillis < 0L) {
+      return Result.failure(IllegalArgumentException("Invalid license expiry date"))
+    }
+
+    val docRef = db.collection("students").document()
+    return try {
+      requireUserId()
+      val uniqueCourseIds = assignedCourseIds.distinct().take(50)
+      val payload = mapOf(
+        "fullName" to cleanName,
+        "email" to cleanEmail,
+        "phone" to cleanPhone.take(30),
+        "batchName" to cleanBatch.take(60),
+        "enrollmentNumber" to cleanEnroll,
+        "assignedCourseIds" to uniqueCourseIds,
+        "licenseExpiryMillis" to licenseExpiryMillis,
+        "active" to active,
+        "profileCompleted" to false,
+        "practiceTestEnabled" to false,
+        "finalTestEnabled" to false,
+        "practiceQuestionLimit" to 0,
+        "practiceTimeLimitMinutes" to 0,
+        "finalQuestionLimit" to 0,
+        "finalTimeLimitMinutes" to 0,
+        "passingScorePercent" to 60,
+        "practiceAllowMultiple" to false,
+        "practiceAttemptsUsed" to 0,
+        "finalAttemptsUsed" to 0,
+        "reexamEnabled" to false,
+        "reexamAttemptsUsed" to 0,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+
+      val batch = db.batch()
+      batch.set(docRef, payload)
+      for (courseId in uniqueCourseIds) {
+        addEmailToCourseBatch(batch, courseId, cleanEmail)
+      }
+      batch.commit().await()
+
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        studentId = docRef.id,
+        studentEmail = cleanEmail,
+        action = "CREATE_STUDENT",
+        details = "Enrolled $cleanName ($cleanEnroll) with ${uniqueCourseIds.size} course(s)",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun editStudent(
+    existingStudent: StudentRecord,
+    fullName: String,
+    email: String,
+    phone: String,
+    batchName: String,
+    enrollmentNumber: String,
+    assignedCourseIds: List<String>,
+    licenseExpiryMillis: Long,
+    active: Boolean,
+  ): Result<Unit> {
+    val cleanName = fullName.trim()
+    val cleanEmail = email.trim().lowercase()
+    val oldEmail = existingStudent.email.trim().lowercase()
+
+    if (cleanName.length !in 2..100) {
+      return Result.failure(IllegalArgumentException("Name must be 2 to 100 characters"))
+    }
+    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
+      return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
+    }
+
+    val docPath = "students/${existingStudent.id}"
+    return try {
+      requireUserId()
+      require(existingStudent.id.isNotBlank()) { "Student ID required" }
+      val newCourses = assignedCourseIds.distinct().take(50)
+      val oldCourses = existingStudent.assignedCourseIds.distinct()
+
+      val batch = db.batch()
+      batch.update(
+        db.collection("students").document(existingStudent.id),
+        mapOf(
+          "fullName" to cleanName,
+          "email" to cleanEmail,
+          "phone" to phone.trim().take(30),
+          "batchName" to batchName.trim().take(60),
+          "enrollmentNumber" to enrollmentNumber.trim().take(40),
+          "assignedCourseIds" to newCourses,
+          "licenseExpiryMillis" to licenseExpiryMillis.coerceAtLeast(0L),
+          "active" to active,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+
+      if (oldEmail != cleanEmail) {
+        for (courseId in oldCourses) {
+          removeEmailFromCourseBatch(batch, courseId, oldEmail)
+        }
+        for (courseId in newCourses) {
+          addEmailToCourseBatch(batch, courseId, cleanEmail)
+        }
+      } else {
+        val removedCourses = oldCourses.filterNot { it in newCourses }
+        val addedCourses = newCourses.filterNot { it in oldCourses }
+        for (courseId in removedCourses) {
+          removeEmailFromCourseBatch(batch, courseId, cleanEmail)
+        }
+        for (courseId in addedCourses) {
+          addEmailToCourseBatch(batch, courseId, cleanEmail)
+        }
+      }
+
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun extendStudentLicense(
+    student: StudentRecord,
+    newExpiryMillis: Long,
+  ): Result<Unit> {
+    val docPath = "students/${student.id}"
+    return try {
+      requireUserId()
+      require(student.id.isNotBlank()) { "Student ID required" }
+      db.collection("students").document(student.id)
+        .update(
+          mapOf(
+            "licenseExpiryMillis" to newExpiryMillis.coerceAtLeast(0L),
+            "active" to true,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        studentId = student.id,
+        studentEmail = student.email,
+        action = "EXTEND_LICENSE",
+        details = "Extended subscription license for ${student.fullName}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteStudent(student: StudentRecord): Result<Unit> {
+    val docPath = "students/${student.id}"
+    return try {
+      requireUserId()
+      require(student.id.isNotBlank()) { "Student ID required" }
+      val emailLower = student.email.trim().lowercase()
+      val batch = db.batch()
+      for (courseId in student.assignedCourseIds) {
+        removeEmailFromCourseBatch(batch, courseId, emailLower)
+      }
+      batch.delete(db.collection("students").document(student.id))
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  // --- SUPER ADMIN ONLY: CREATE / DELETE COURSES & UPLOAD / DELETE MATERIALS ---
+
+  suspend fun createCourse(
+    title: String,
+    code: String,
+    category: String,
+    instructor: String,
+    description: String,
+  ): Result<Unit> {
+    val cleanTitle = title.trim()
+    val cleanCode = code.trim().uppercase()
+    val cleanCategory = category.trim()
+    val cleanInstructor = instructor.trim()
+
+    if (cleanTitle.length !in 2..120) {
+      return Result.failure(IllegalArgumentException("Title must be 2 to 120 characters"))
+    }
+    if (cleanCode.length !in 2..30) {
+      return Result.failure(IllegalArgumentException("Course code must be 2 to 30 characters"))
+    }
+    if (cleanCategory.length !in 2..60) {
+      return Result.failure(IllegalArgumentException("Category must be 2 to 60 characters"))
+    }
+    if (cleanInstructor.length !in 2..80) {
+      return Result.failure(IllegalArgumentException("Instructor name must be 2 to 80 characters"))
+    }
+
+    val docRef = db.collection("courses").document()
+    return try {
+      requireUserId()
+      val payload = mapOf(
+        "title" to cleanTitle,
+        "code" to cleanCode,
+        "category" to cleanCategory,
+        "instructor" to cleanInstructor,
+        "description" to description.trim().take(1000),
+        "enrolledEmails" to emptyList<String>(),
+        "materialCount" to 0L,
+        "practiceQuestionCount" to 0L,
+        "finalQuestionCount" to 0L,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        studentId = "",
+        studentEmail = "",
+        action = "CREATE_COURSE",
+        details = "Created course $cleanCode — $cleanTitle",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteCourse(course: Course): Result<Unit> {
+    val docPath = "courses/${course.id}"
+    return try {
+      requireUserId()
+      require(course.id.isNotBlank()) { "Course ID required" }
+      val materialsSnap = db.collection("courses").document(course.id)
+        .collection("materials").get().await()
+      val questionsSnap = db.collection("test_questions")
+        .whereEqualTo("courseId", course.id).get().await()
+      val refsToDelete = materialsSnap.documents.map { it.reference } +
+        questionsSnap.documents.map { it.reference } +
+        db.collection("courses").document(course.id)
+      refsToDelete.chunked(450).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { batch.delete(it) }
+        batch.commit().await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun addCourseMaterial(
+    course: Course,
+    title: String,
+    fileName: String,
+    fileType: MaterialFileType,
+    mimeType: String,
+    fileSizeBytes: Long,
+    driveFileId: String,
+    downloadUrl: String,
+    actorRole: UserRole,
+    actorName: String,
+    mainFolderName: String = "",
+    subFolderName: String = "",
+  ): Result<Unit> {
+    val cleanTitle = title.trim()
+    val cleanFileName = fileName.trim()
+    val cleanUrl = downloadUrl.trim()
+    val cleanMainFolder = mainFolderName.trim().take(100)
+    val cleanSubFolder = subFolderName.trim().take(100)
+
+    if (cleanTitle.length !in 2..150) {
+      return Result.failure(IllegalArgumentException("Material title must be 2 to 150 characters"))
+    }
+    if (cleanFileName.isBlank() || cleanFileName.length > 200) {
+      return Result.failure(IllegalArgumentException("Invalid file name"))
+    }
+    if (cleanUrl.isBlank() || cleanUrl.length > 2000) {
+      return Result.failure(IllegalArgumentException("Valid Google Drive URL is required"))
+    }
+
+    val matRef = db.collection("courses").document(course.id).collection("materials").document()
+    return try {
+      val uid = requireUserId()
+      val courseRef = db.collection("courses").document(course.id)
+      val latestCourse = courseRef.get().await()
+      val enrolled = (latestCourse.get("enrolledEmails") as? List<*>)
+        ?.filterIsInstance<String>()
+        ?.take(200)
+        ?: course.enrolledEmails.take(200)
+
+      val payload = mutableMapOf<String, Any>(
+        "courseId" to course.id,
+        "title" to cleanTitle,
+        "fileName" to cleanFileName,
+        "fileType" to fileType.name,
+        "mimeType" to mimeType.take(150),
+        "fileSizeBytes" to fileSizeBytes.coerceAtLeast(0L),
+        "driveFileId" to driveFileId.take(200),
+        "downloadUrl" to cleanUrl,
+        "enrolledEmails" to enrolled,
+        "uploadedBy" to uid,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (cleanMainFolder.isNotBlank()) {
+        payload["mainFolderName"] = cleanMainFolder
+      }
+      if (cleanSubFolder.isNotBlank()) {
+        payload["subFolderName"] = cleanSubFolder
+      }
+
+      val batch = db.batch()
+      batch.set(matRef, payload)
+      batch.update(
+        courseRef,
+        mapOf(
+          "materialCount" to FieldValue.increment(1L),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+
+      val folderDesc = listOf(cleanMainFolder, cleanSubFolder).filter { it.isNotBlank() }.joinToString("/")
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "UPLOAD_MATERIAL",
+        details = "Uploaded ${fileType.name} '$cleanTitle' to ${course.code}" +
+          if (folderDesc.isNotBlank()) " ($folderDesc)" else "",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, matRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteCourseMaterial(courseId: String, materialId: String): Result<Unit> {
+    val docPath = "courses/$courseId/materials/$materialId"
+    return try {
+      requireUserId()
+      val courseRef = db.collection("courses").document(courseId)
+      val matRef = courseRef.collection("materials").document(materialId)
+      val batch = db.batch()
+      batch.delete(matRef)
+      batch.update(
+        courseRef,
+        mapOf(
+          "materialCount" to FieldValue.increment(-1L),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  // --- ACTIVITY LOGGING ---
+
+  suspend fun logActivity(
+    actorRole: UserRole,
+    actorName: String,
+    studentId: String,
+    studentEmail: String,
+    action: String,
+    details: String,
+  ) {
+    val user = auth.currentUser ?: return
+    val logRef = db.collection("activity_logs").document()
+    try {
+      val payload = mapOf(
+        "actorUid" to user.uid,
+        "actorEmail" to (user.email ?: "").trim().lowercase().ifBlank { "${user.uid}@portal.local" }.take(150),
+        "actorName" to actorName.trim().ifBlank { "Portal User" }.take(100),
+        "actorRole" to actorRole.name,
+        "studentId" to studentId.take(128),
+        "studentEmail" to studentEmail.trim().lowercase().take(150),
+        "action" to action.trim().take(60),
+        "details" to details.trim().take(300),
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+      logRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, logRef.path)
+    }
+  }
+
+  // --- DENORMALIZED ACCESS SYNC HELPERS ---
+
+  private suspend fun addEmailToCourseBatch(
+    batch: WriteBatch,
+    courseId: String,
+    emailLower: String,
+  ) {
+    val courseRef = db.collection("courses").document(courseId)
+    val courseSnap = courseRef.get().await()
+    if (!courseSnap.exists()) return
+    batch.update(
+      courseRef,
+      mapOf(
+        "enrolledEmails" to FieldValue.arrayUnion(emailLower),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      ),
+    )
+    val materials = courseRef.collection("materials").get().await()
+    for (mat in materials.documents) {
+      batch.update(
+        mat.reference,
+        mapOf(
+          "enrolledEmails" to FieldValue.arrayUnion(emailLower),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+    }
+    val questions = db.collection("test_questions").whereEqualTo("courseId", courseId).get().await()
+    for (qDoc in questions.documents) {
+      batch.update(
+        qDoc.reference,
+        mapOf(
+          "enrolledEmails" to FieldValue.arrayUnion(emailLower),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+    }
+  }
+
+  private suspend fun removeEmailFromCourseBatch(
+    batch: WriteBatch,
+    courseId: String,
+    emailLower: String,
+  ) {
+    val courseRef = db.collection("courses").document(courseId)
+    val courseSnap = courseRef.get().await()
+    if (!courseSnap.exists()) return
+    batch.update(
+      courseRef,
+      mapOf(
+        "enrolledEmails" to FieldValue.arrayRemove(emailLower),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      ),
+    )
+    val materials = courseRef.collection("materials").get().await()
+    for (mat in materials.documents) {
+      batch.update(
+        mat.reference,
+        mapOf(
+          "enrolledEmails" to FieldValue.arrayRemove(emailLower),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+    }
+    val questions = db.collection("test_questions").whereEqualTo("courseId", courseId).get().await()
+    for (qDoc in questions.documents) {
+      batch.update(
+        qDoc.reference,
+        mapOf(
+          "enrolledEmails" to FieldValue.arrayRemove(emailLower),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+    }
+  }
+
+  private fun logStreamError(
+    error: Throwable,
+    operationType: OperationType,
+    path: String,
+    expectedUid: String,
+  ) {
+    val firestoreError = generateSequence(error) { it.cause }
+      .filterIsInstance<FirebaseFirestoreException>()
+      .firstOrNull()
+    if (firestoreError == null && error is CancellationException) throw error
+    val exceptionToLog = firestoreError ?: (error as? Exception)
+    if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+      handleFirestoreError(exceptionToLog, operationType, path)
+    }
+  }
+
+  companion object {
+    fun emailToKey(email: String): String =
+      email.trim().lowercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+  }
+}

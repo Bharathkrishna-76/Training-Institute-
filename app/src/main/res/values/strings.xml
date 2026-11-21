@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Institute Learning Portal</string>
+    <string name="portal_full_title">Institute Learning Portal</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="role_super_admin">Super Admin</string>
+    <string name="role_staff">Staff</string>
+    <string name="role_student">Student</string>
+    <string name="profile_setup_title">Complete Your Student Profile</string>
+    <string name="profile_setup_subtitle">Welcome to the Institute Learning Portal. Please confirm your details to unlock your assigned courses.</string>
+</resources>

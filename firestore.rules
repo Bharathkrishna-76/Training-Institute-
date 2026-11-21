@@ -1,0 +1,555 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('[^a-zA-Z0-9_\\-]', '_');
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        (hasVerifiedEmail() && userEmailLower() == 'echo.cloud76@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return hasVerifiedEmail() &&
+        exists(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))) &&
+        get(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))).data.active == true;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.role in ['SUPER_ADMIN', 'STAFF', 'STUDENT'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidStaffMember(data) {
+      return data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+             data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 80 &&
+             data.active is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudent(data) {
+      return data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.batchName is string && data.batchName.size() <= 60 &&
+             data.enrollmentNumber is string && data.enrollmentNumber.size() >= 1 && data.enrollmentNumber.size() <= 40 &&
+             data.assignedCourseIds is list && data.assignedCourseIds.size() <= 50 &&
+             (data.assignedCourseIds.size() == 0 || data.assignedCourseIds[0] is string) &&
+             data.licenseExpiryMillis is int && data.licenseExpiryMillis >= 0 &&
+             data.active is bool &&
+             data.profileCompleted is bool &&
+             data.practiceTestEnabled is bool &&
+             data.finalTestEnabled is bool &&
+             (!('practiceQuestionLimit' in data) || (data.practiceQuestionLimit is int && data.practiceQuestionLimit >= 0 && data.practiceQuestionLimit <= 500)) &&
+             (!('practiceTimeLimitMinutes' in data) || (data.practiceTimeLimitMinutes is int && data.practiceTimeLimitMinutes >= 0 && data.practiceTimeLimitMinutes <= 300)) &&
+             (!('finalQuestionLimit' in data) || (data.finalQuestionLimit is int && data.finalQuestionLimit >= 0 && data.finalQuestionLimit <= 500)) &&
+             (!('finalTimeLimitMinutes' in data) || (data.finalTimeLimitMinutes is int && data.finalTimeLimitMinutes >= 0 && data.finalTimeLimitMinutes <= 300)) &&
+             (!('passingScorePercent' in data) || (data.passingScorePercent is int && data.passingScorePercent >= 10 && data.passingScorePercent <= 100)) &&
+             (!('practiceAllowMultiple' in data) || data.practiceAllowMultiple is bool) &&
+             (!('practiceAttemptsUsed' in data) || (data.practiceAttemptsUsed is int && data.practiceAttemptsUsed >= 0 && data.practiceAttemptsUsed <= 10000)) &&
+             (!('finalAttemptsUsed' in data) || (data.finalAttemptsUsed is int && data.finalAttemptsUsed >= 0 && data.finalAttemptsUsed <= 10000)) &&
+             (!('reexamEnabled' in data) || data.reexamEnabled is bool) &&
+             (!('reexamAttemptsUsed' in data) || (data.reexamAttemptsUsed is int && data.reexamAttemptsUsed >= 0 && data.reexamAttemptsUsed <= 10000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCourse(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.code is string && data.code.size() >= 2 && data.code.size() <= 30 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.instructor is string && data.instructor.size() >= 2 && data.instructor.size() <= 80 &&
+             data.description is string && data.description.size() <= 1000 &&
+             data.enrolledEmails is list && data.enrolledEmails.size() <= 200 &&
+             (data.enrolledEmails.size() == 0 || data.enrolledEmails[0] is string) &&
+             data.materialCount is int && data.materialCount >= 0 &&
+             data.practiceQuestionCount is int && data.practiceQuestionCount >= 0 &&
+             data.finalQuestionCount is int && data.finalQuestionCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMaterial(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.fileType in ['PDF', 'PPT', 'DOCX'] &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 150 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.driveFileId is string && data.driveFileId.size() <= 200 &&
+             data.downloadUrl is string && data.downloadUrl.size() >= 1 && data.downloadUrl.size() <= 2000 &&
+             (!('mainFolderName' in data) || (data.mainFolderName is string && data.mainFolderName.size() <= 100)) &&
+             (!('subFolderName' in data) || (data.subFolderName is string && data.subFolderName.size() <= 100)) &&
+             data.enrolledEmails is list && data.enrolledEmails.size() <= 200 &&
+             (data.enrolledEmails.size() == 0 || data.enrolledEmails[0] is string) &&
+             data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidActivityLog(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 150 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorRole in ['SUPER_ADMIN', 'STAFF', 'STUDENT'] &&
+             data.studentId is string && data.studentId.size() <= 128 &&
+             data.studentEmail is string && data.studentEmail.size() <= 150 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTestQuestion(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.courseCode is string && data.courseCode.size() >= 2 && data.courseCode.size() <= 30 &&
+             data.testMode in ['PRACTICE', 'FINAL', 'REEXAM'] &&
+             (!('includeInPractice' in data) || data.includeInPractice is bool) &&
+             (!('includeInFinal' in data) || data.includeInFinal is bool) &&
+             data.questionText is string && data.questionText.size() >= 3 && data.questionText.size() <= 500 &&
+             data.options is list && data.options.size() == 4 &&
+             data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 200 &&
+             data.options[1] is string && data.options[1].size() >= 1 && data.options[1].size() <= 200 &&
+             data.options[2] is string && data.options[2].size() >= 1 && data.options[2].size() <= 200 &&
+             data.options[3] is string && data.options[3].size() >= 1 && data.options[3].size() <= 200 &&
+             data.correctOptionIndex is int && data.correctOptionIndex >= 0 && data.correctOptionIndex <= 3 &&
+             data.enrolledEmails is list && data.enrolledEmails.size() <= 200 &&
+             (data.enrolledEmails.size() == 0 || data.enrolledEmails[0] is string) &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTestResult(data) {
+      return data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             data.studentUid is string && data.studentUid.size() >= 1 && data.studentUid.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100 &&
+             data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 150 &&
+             data.enrollmentNumber is string && data.enrollmentNumber.size() >= 1 && data.enrollmentNumber.size() <= 40 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.courseCode is string && data.courseCode.size() >= 2 && data.courseCode.size() <= 30 &&
+             data.courseTitle is string && data.courseTitle.size() >= 2 && data.courseTitle.size() <= 120 &&
+             data.testMode in ['PRACTICE', 'FINAL', 'REEXAM'] &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 500 &&
+             data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions &&
+             (!('wrongAnswers' in data) || (data.wrongAnswers is int && data.wrongAnswers >= 0 && data.wrongAnswers <= data.totalQuestions)) &&
+             (!('unansweredCount' in data) || (data.unansweredCount is int && data.unansweredCount >= 0 && data.unansweredCount <= data.totalQuestions)) &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             (!('passingScorePercent' in data) || (data.passingScorePercent is int && data.passingScorePercent >= 10 && data.passingScorePercent <= 100)) &&
+             data.passed is bool &&
+             (!('timedOut' in data) || data.timedOut is bool) &&
+             (!('autoValidated' in data) || data.autoValidated is bool) &&
+             (!('questionReviews' in data) || (data.questionReviews is list && data.questionReviews.size() <= 500)) &&
+             data.durationSeconds is int && data.durationSeconds >= 0 &&
+             data.submittedAtMillis is int && data.submittedAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+
+
+    function isValidExamSettings(data) {
+      return (!('practiceQuestionLimit' in data) || (data.practiceQuestionLimit is int && data.practiceQuestionLimit >= 0 && data.practiceQuestionLimit <= 500)) &&
+             (!('practiceTimeLimitMinutes' in data) || (data.practiceTimeLimitMinutes is int && data.practiceTimeLimitMinutes >= 0 && data.practiceTimeLimitMinutes <= 300)) &&
+             (!('finalQuestionLimit' in data) || (data.finalQuestionLimit is int && data.finalQuestionLimit >= 0 && data.finalQuestionLimit <= 500)) &&
+             (!('finalTimeLimitMinutes' in data) || (data.finalTimeLimitMinutes is int && data.finalTimeLimitMinutes >= 0 && data.finalTimeLimitMinutes <= 300)) &&
+             (!('passingScorePercent' in data) || (data.passingScorePercent is int && data.passingScorePercent >= 10 && data.passingScorePercent <= 100));
+    }
+
+    function isStudentProfileUpdate(existing, incoming) {
+      return incoming.diff(existing).affectedKeys().hasOnly(['fullName', 'phone', 'profileCompleted', 'updatedAt']) &&
+             incoming.fullName is string && incoming.fullName.size() >= 2 && incoming.fullName.size() <= 100 &&
+             incoming.phone is string && incoming.phone.size() <= 30 &&
+             incoming.profileCompleted == true &&
+             incoming.updatedAt is timestamp && incoming.updatedAt <= request.time;
+    }
+
+    function isStudentTestAttemptUpdate(existing, incoming) {
+      return existing.active == true &&
+             incoming.diff(existing).affectedKeys().hasOnly([
+               'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamAttemptsUsed', 'reexamEnabled', 'updatedAt'
+             ]) &&
+             incoming.updatedAt is timestamp && incoming.updatedAt <= request.time &&
+             (
+               !('practiceAttemptsUsed' in incoming.diff(existing).affectedKeys()) ||
+               (existing.practiceTestEnabled == true &&
+                incoming.get('practiceAttemptsUsed', 0) >= existing.get('practiceAttemptsUsed', 0) &&
+                (existing.get('practiceAllowMultiple', false) == true || existing.get('practiceAttemptsUsed', 0) == 0))
+             ) &&
+             (
+               !('finalAttemptsUsed' in incoming.diff(existing).affectedKeys()) ||
+               (existing.finalTestEnabled == true &&
+                incoming.get('finalAttemptsUsed', 0) >= existing.get('finalAttemptsUsed', 0))
+             ) &&
+             (
+               !('reexamAttemptsUsed' in incoming.diff(existing).affectedKeys()) ||
+               (existing.get('reexamEnabled', false) == true &&
+                incoming.get('reexamAttemptsUsed', 0) >= existing.get('reexamAttemptsUsed', 0))
+             ) &&
+             (
+               !('reexamEnabled' in incoming.diff(existing).affectedKeys()) ||
+               incoming.get('reexamEnabled', false) == false
+             );
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. User Profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidUser(incoming()) &&
+                       (
+                         incoming().role == 'STUDENT' ||
+                         (incoming().role == 'STAFF' && isStaff()) ||
+                         isSuperAdmin()
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt'])) ||
+                         (isOwner(userId) &&
+                          (
+                            (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+                            (incoming().role == 'STAFF' && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+                          ))
+                       );
+
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // 2. Super Admin Allowlist
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isSuperAdmin() || isOwner(adminId));
+      allow list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(adminId) &&
+                       incoming().uid == adminId &&
+                       incoming().keys().hasAll(['uid', 'email', 'addedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt']) &&
+                       isValidAdminMember(incoming());
+
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isSuperAdmin();
+    }
+
+    // 3. Staff Members
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (
+        isSuperAdmin() ||
+        (hasVerifiedEmail() && existing().email == userEmailLower())
+      );
+
+      allow list: if isSuperAdmin() || (
+        hasVerifiedEmail() && resource.data.email == userEmailLower()
+      );
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(staffId) &&
+                       staffId == emailKey(incoming().email) &&
+                       incoming().keys().hasAll(['fullName', 'email', 'department', 'designation', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fullName', 'email', 'department', 'designation', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       isValidStaffMember(incoming());
+
+      allow update: if isSuperAdmin() &&
+                       isValidId(staffId) &&
+                       isValidStaffMember(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'email', 'department', 'designation', 'active', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(staffId) && isSuperAdmin();
+    }
+
+    // 4. Students Roster, License & Exam Permissions
+    // Super Admin: full CRUD + licenses + assignments + exam permissions
+    // Staff: view students + deactivate + grant/revoke Practice/Final test permission ONLY
+    // Student: view own record + complete 1st-time profile setup
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && existing().email == userEmailLower())
+      );
+
+      allow list: if isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && resource.data.email == userEmailLower());
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(studentId) &&
+                       incoming().keys().hasAll(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
+                       isValidStudent(incoming());
+
+      allow update: if isValidId(studentId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'email', 'phone', 'batchName', 'enrollmentNumber',
+                           'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted',
+                           'practiceTestEnabled', 'finalTestEnabled',
+                           'practiceQuestionLimit', 'practiceTimeLimitMinutes',
+                           'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
+                           'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
+                           'reexamEnabled', 'reexamAttemptsUsed', 'updatedAt'
+                         ]) && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
+                         (isStaff() &&
+                          (incoming().active == existing().active || incoming().active == false) &&
+                          isValidExamSettings(incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'active', 'practiceTestEnabled', 'finalTestEnabled',
+                            'practiceQuestionLimit', 'practiceTimeLimitMinutes',
+                            'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
+                            'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
+                            'reexamEnabled', 'reexamAttemptsUsed', 'updatedAt'
+                          ]) && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
+                         (hasVerifiedEmail() &&
+                          existing().email.lower() == userEmailLower() &&
+                          (isStudentProfileUpdate(existing(), incoming()) ||
+                           isStudentTestAttemptUpdate(existing(), incoming())))
+                       );
+
+      allow delete: if isValidId(studentId) && isSuperAdmin();
+    }
+
+    // 5. Courses (Super Admin creates/updates/deletes; Staff can only update question counts when adding/removing test questions)
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && (
+        isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && userEmailLower() in existing().enrolledEmails)
+      );
+
+      allow list: if isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && userEmailLower() in resource.data.enrolledEmails);
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(courseId) &&
+                       incoming().keys().hasAll(['title', 'code', 'category', 'instructor', 'description', 'enrolledEmails', 'materialCount', 'practiceQuestionCount', 'finalQuestionCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'code', 'category', 'instructor', 'description', 'enrolledEmails', 'materialCount', 'practiceQuestionCount', 'finalQuestionCount', 'createdAt', 'updatedAt']) &&
+                       isValidCourse(incoming());
+
+      allow update: if isValidId(courseId) &&
+                       isValidCourse(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'code', 'category', 'instructor', 'description',
+                           'enrolledEmails', 'materialCount', 'practiceQuestionCount', 'finalQuestionCount', 'updatedAt'
+                         ])) ||
+                         (isStaff() &&
+                          incoming().title == existing().title &&
+                          incoming().code == existing().code &&
+                          incoming().category == existing().category &&
+                          incoming().instructor == existing().instructor &&
+                          incoming().description == existing().description &&
+                          incoming().enrolledEmails == existing().enrolledEmails &&
+                          incoming().materialCount == existing().materialCount &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'practiceQuestionCount', 'finalQuestionCount', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isValidId(courseId) && isSuperAdmin();
+
+      // 6. Course Materials (Super Admin ONLY uploads/edits/deletes; Staff views; Students access enrolled only)
+      match /materials/{materialId} {
+        allow get: if isValidId(courseId) && isValidId(materialId) && (
+          isSuperAdmin() ||
+          isStaff() ||
+          (hasVerifiedEmail() && userEmailLower() in existing().enrolledEmails)
+        );
+
+        allow list: if isValidId(courseId) && (
+          isSuperAdmin() ||
+          isStaff() ||
+          (hasVerifiedEmail() && userEmailLower() in resource.data.enrolledEmails)
+        );
+
+        allow create: if isSuperAdmin() &&
+                         isValidId(courseId) &&
+                         isValidId(materialId) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         incoming().uploadedBy == request.auth.uid &&
+                         incoming().keys().hasAll(['courseId', 'title', 'fileName', 'fileType', 'mimeType', 'fileSizeBytes', 'driveFileId', 'downloadUrl', 'enrolledEmails', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['courseId', 'title', 'fileName', 'fileType', 'mimeType', 'fileSizeBytes', 'driveFileId', 'downloadUrl', 'mainFolderName', 'subFolderName', 'enrolledEmails', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+                         isValidMaterial(incoming(), courseId);
+
+        allow update: if isSuperAdmin() &&
+                         isValidId(courseId) &&
+                         isValidId(materialId) &&
+                         isValidMaterial(incoming(), courseId) &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().uploadedBy == existing().uploadedBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'fileName', 'fileType', 'mimeType', 'fileSizeBytes',
+                           'driveFileId', 'downloadUrl', 'mainFolderName', 'subFolderName',
+                           'enrolledEmails', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(courseId) && isValidId(materialId) && isSuperAdmin();
+      }
+    }
+
+    // 7. Student Activity Logs (Immutable audit records)
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && (
+        isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && existing().studentEmail == userEmailLower())
+      );
+
+      allow list: if isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && resource.data.studentEmail == userEmailLower());
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['actorUid', 'actorEmail', 'actorName', 'actorRole', 'studentId', 'studentEmail', 'action', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorEmail', 'actorName', 'actorRole', 'studentId', 'studentEmail', 'action', 'details', 'createdAt']) &&
+                       isValidActivityLog(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // 8. MCQ Test Questions (Super Admin & Staff add/edit/delete; Enrolled students read when taking exams)
+    match /test_questions/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && userEmailLower() in existing().enrolledEmails)
+      );
+
+      allow list: if isSuperAdmin() ||
+        isStaff() ||
+        (hasVerifiedEmail() && userEmailLower() in resource.data.enrolledEmails);
+
+      allow create: if (isSuperAdmin() || isStaff()) &&
+                       isValidId(questionId) &&
+                       exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['courseId', 'courseCode', 'testMode', 'questionText', 'options', 'correctOptionIndex', 'enrolledEmails', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'courseCode', 'testMode', 'includeInPractice', 'includeInFinal', 'questionText', 'options', 'correctOptionIndex', 'enrolledEmails', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt']) &&
+                       isValidTestQuestion(incoming());
+
+      allow update: if (isSuperAdmin() || isStaff()) &&
+                       isValidId(questionId) &&
+                       isValidTestQuestion(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'courseId', 'courseCode', 'testMode', 'includeInPractice', 'includeInFinal',
+                         'questionText', 'options', 'correctOptionIndex', 'enrolledEmails', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(questionId) && (isSuperAdmin() || isStaff());
+    }
+
+    // 9. Test Results (Readable ONLY by Super Admin & Staff; writable by permitted Student on submission)
+    match /test_results/{resultId} {
+      allow get: if isValidId(resultId) && (isSuperAdmin() || isStaff());
+      allow list: if isSuperAdmin() || isStaff();
+
+      allow create: if isValidId(resultId) &&
+                       isValidTestResult(incoming()) &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           hasVerifiedEmail() &&
+                           incoming().studentUid == request.auth.uid &&
+                           incoming().studentEmail.lower() == userEmailLower() &&
+                           incoming().keys().hasAll(['studentId', 'studentUid', 'studentName', 'studentEmail', 'enrollmentNumber', 'courseId', 'courseCode', 'courseTitle', 'testMode', 'totalQuestions', 'correctAnswers', 'wrongAnswers', 'unansweredCount', 'scorePercent', 'passingScorePercent', 'passed', 'timedOut', 'autoValidated', 'questionReviews', 'durationSeconds', 'submittedAtMillis', 'createdAt']) &&
+                           incoming().keys().hasOnly(['studentId', 'studentUid', 'studentName', 'studentEmail', 'enrollmentNumber', 'courseId', 'courseCode', 'courseTitle', 'testMode', 'totalQuestions', 'correctAnswers', 'wrongAnswers', 'unansweredCount', 'scorePercent', 'passingScorePercent', 'passed', 'timedOut', 'autoValidated', 'questionReviews', 'durationSeconds', 'submittedAtMillis', 'createdAt']) &&
+                           exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+                           get(/databases/$(database)/documents/students/$(incoming().studentId)).data.email.lower() == userEmailLower() &&
+                           get(/databases/$(database)/documents/students/$(incoming().studentId)).data.active == true &&
+                           (
+                             (incoming().testMode == 'PRACTICE' &&
+                              get(/databases/$(database)/documents/students/$(incoming().studentId)).data.practiceTestEnabled == true &&
+                              (get(/databases/$(database)/documents/students/$(incoming().studentId)).data.get('practiceAllowMultiple', false) == true ||
+                               get(/databases/$(database)/documents/students/$(incoming().studentId)).data.get('practiceAttemptsUsed', 0) == 0)) ||
+                             (incoming().testMode == 'FINAL' && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.finalTestEnabled == true) ||
+                             (incoming().testMode == 'REEXAM' && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.get('reexamEnabled', false) == true)
+                           )
+                         )
+                       );
+
+      allow update: if false;
+      allow delete: if isValidId(resultId) && isSuperAdmin();
+    }
+  }
+}

@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated portal user profile with strict 3-tier role separation.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "User full display name." },
+        "email": { "type": "string", "description": "Verified Google email address in lowercase." },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "STAFF", "STUDENT"], "description": "Portal role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Explicit Super Admin UID allowlist.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "addedBy", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Institute staff roster created and managed exclusively by Super Admin.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "department", "designation", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Institute student enrollment, course assignments, first-login setup flag, license expiry, and Practice/Final exam access permissions.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "batchName": { "type": "string" },
+        "enrollmentNumber": { "type": "string" },
+        "assignedCourseIds": { "type": "array" },
+        "licenseExpiryMillis": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "profileCompleted": { "type": "boolean" },
+        "practiceTestEnabled": { "type": "boolean" },
+        "finalTestEnabled": { "type": "boolean" },
+        "practiceQuestionLimit": { "type": "integer", "description": "Max questions sampled from bank for Practice Test (0 = all)." },
+        "practiceTimeLimitMinutes": { "type": "integer", "description": "Practice Test countdown time limit in minutes (0 = untimed)." },
+        "finalQuestionLimit": { "type": "integer", "description": "Max questions sampled from bank for Final Exam (0 = all)." },
+        "finalTimeLimitMinutes": { "type": "integer", "description": "Final Exam countdown time limit in minutes (0 = untimed)." },
+        "passingScorePercent": { "type": "integer", "description": "Minimum percentage required to pass auto-validation (default 60)." },
+        "practiceAllowMultiple": { "type": "boolean", "description": "False = 1 time only, True = multiple attempts allowed for Practice test." },
+        "practiceAttemptsUsed": { "type": "integer", "description": "Total practice test attempts completed by student." },
+        "finalAttemptsUsed": { "type": "integer", "description": "Total final exam attempts completed by student." },
+        "reexamEnabled": { "type": "boolean", "description": "Reexamination permission granted by Admin or Staff for low-score or selected students." },
+        "reexamAttemptsUsed": { "type": "integer", "description": "Total reexamination attempts completed by student." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fullName",
+        "email",
+        "phone",
+        "batchName",
+        "enrollmentNumber",
+        "assignedCourseIds",
+        "licenseExpiryMillis",
+        "active",
+        "profileCompleted",
+        "practiceTestEnabled",
+        "finalTestEnabled",
+        "practiceQuestionLimit",
+        "practiceTimeLimitMinutes",
+        "finalQuestionLimit",
+        "finalTimeLimitMinutes",
+        "passingScorePercent",
+        "practiceAllowMultiple",
+        "practiceAttemptsUsed",
+        "finalAttemptsUsed",
+        "reexamEnabled",
+        "reexamAttemptsUsed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Institute course created by Super Admin with denormalized enrolled student emails and material/question counts.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "code": { "type": "string" },
+        "category": { "type": "string" },
+        "instructor": { "type": "string" },
+        "description": { "type": "string" },
+        "enrolledEmails": { "type": "array" },
+        "materialCount": { "type": "integer" },
+        "practiceQuestionCount": { "type": "integer" },
+        "finalQuestionCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "code",
+        "category",
+        "instructor",
+        "description",
+        "enrolledEmails",
+        "materialCount",
+        "practiceQuestionCount",
+        "finalQuestionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CourseMaterial": {
+      "title": "CourseMaterial",
+      "description": "Uploaded PDF, PPT, or DOCX study resource hosted in Google Drive.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileType": { "type": "string", "enum": ["PDF", "PPT", "DOCX"] },
+        "mimeType": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "driveFileId": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "mainFolderName": { "type": "string" },
+        "subFolderName": { "type": "string" },
+        "enrolledEmails": { "type": "array" },
+        "uploadedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "courseId",
+        "title",
+        "fileName",
+        "fileType",
+        "mimeType",
+        "fileSizeBytes",
+        "driveFileId",
+        "downloadUrl",
+        "enrolledEmails",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable student and portal activity audit log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "STAFF", "STUDENT"] },
+        "studentId": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "actorUid",
+        "actorEmail",
+        "actorName",
+        "actorRole",
+        "studentId",
+        "studentEmail",
+        "action",
+        "details",
+        "createdAt"
+      ]
+    },
+    "TestQuestion": {
+      "title": "TestQuestion",
+      "description": "MCQ question authored by Super Admin or Staff for Practice or after-course-completion Final Exam.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "courseCode": { "type": "string" },
+        "testMode": { "type": "string", "enum": ["PRACTICE", "FINAL", "REEXAM"] },
+        "includeInPractice": { "type": "boolean" },
+        "includeInFinal": { "type": "boolean" },
+        "questionText": { "type": "string" },
+        "options": { "type": "array" },
+        "correctOptionIndex": { "type": "integer" },
+        "enrolledEmails": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "courseId",
+        "courseCode",
+        "testMode",
+        "questionText",
+        "options",
+        "correctOptionIndex",
+        "enrolledEmails",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TestResult": {
+      "title": "TestResult",
+      "description": "Immutable student MCQ exam submission visible ONLY to Staff and Super Admin.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "enrollmentNumber": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseCode": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "testMode": { "type": "string", "enum": ["PRACTICE", "FINAL", "REEXAM"] },
+        "totalQuestions": { "type": "integer" },
+        "correctAnswers": { "type": "integer" },
+        "wrongAnswers": { "type": "integer" },
+        "unansweredCount": { "type": "integer" },
+        "scorePercent": { "type": "integer" },
+        "passingScorePercent": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "timedOut": { "type": "boolean" },
+        "autoValidated": { "type": "boolean" },
+        "questionReviews": { "type": "array", "description": "Per-question auto-validation log for Staff and Admin review." },
+        "durationSeconds": { "type": "integer" },
+        "submittedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentId",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "enrollmentNumber",
+        "courseId",
+        "courseCode",
+        "courseTitle",
+        "testMode",
+        "totalQuestions",
+        "correctAnswers",
+        "wrongAnswers",
+        "unansweredCount",
+        "scorePercent",
+        "passingScorePercent",
+        "passed",
+        "timedOut",
+        "autoValidated",
+        "questionReviews",
+        "durationSeconds",
+        "submittedAtMillis",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user account metadata isolated to owner and Super Admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Explicit Super Admin UID allowlist."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff accounts managed by Super Admin; document ID is safe normalized email key."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Student roster, course assignments, profile setup flag, license expiry, and exam access permissions."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Courses created by Super Admin; visible to Staff and enrolled students."
+    },
+    "/courses/{courseId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/CourseMaterial" },
+      "description": "PDF, PPT, and DOCX materials hosted in Google Drive."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Activity audit trail visible to Super Admin, Staff, and matching Student."
+    },
+    "/test_questions/{questionId}": {
+      "schema": { "$ref": "#/entities/TestQuestion" },
+      "description": "Practice and Final MCQ questions authored by Super Admin and Staff."
+    },
+    "/test_results/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResult" },
+      "description": "Exam results writable by permitted students and readable ONLY by Super Admin and Staff."
+    }
+  }
+}

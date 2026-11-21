@@ -1,0 +1,276 @@
+package com.example.data.repository
+
+import android.app.Activity
+import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.example.data.firebase.OperationType
+import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+sealed interface AuthSignInResult {
+  data class Success(val user: FirebaseUser) : AuthSignInResult
+  data object Cancelled : AuthSignInResult
+  data class Error(val message: String) : AuthSignInResult
+}
+
+class AuthRepository(
+  private val db: FirebaseFirestore,
+  private val auth: FirebaseAuth = Firebase.auth,
+) {
+  constructor(context: Context) : this(
+    FirebaseFirestore.getInstance(
+      context.applicationContext.getString(R.string.firestore_database_id)
+    )
+  )
+
+  fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+      trySend(firebaseAuth.currentUser)
+    }
+    auth.addAuthStateListener(listener)
+    awaitClose { auth.removeAuthStateListener(listener) }
+  }
+
+  suspend fun attemptAutoSignIn(context: Context): Boolean {
+    if (auth.currentUser != null) return true
+    val clientId = try {
+      context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+      return false
+    }
+    val credentialManager = CredentialManager.create(context)
+    val googleIdOption = GetGoogleIdOption.Builder()
+      .setFilterByAuthorizedAccounts(true)
+      .setServerClientId(clientId)
+      .setAutoSelectEnabled(true)
+      .build()
+    val request = GetCredentialRequest.Builder()
+      .addCredentialOption(googleIdOption)
+      .build()
+
+    return try {
+      val cred = credentialManager.getCredential(context, request).credential
+      if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        true
+      } else {
+        false
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  suspend fun signInWithGoogle(activity: Activity): AuthSignInResult {
+    val clientId = try {
+      activity.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+      return AuthSignInResult.Error(
+        "Google Sign-In configuration missing: default_web_client_id not found"
+      )
+    }
+
+    val credentialManager = CredentialManager.create(activity)
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+      .addCredentialOption(signInOption)
+      .build()
+
+    return try {
+      val cred = credentialManager.getCredential(activity, request).credential
+      if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        val authResult = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        val user = authResult.user
+          ?: return AuthSignInResult.Error("Firebase sign-in returned no user")
+        AuthSignInResult.Success(user)
+      } else {
+        AuthSignInResult.Error("Unexpected credential type received")
+      }
+    } catch (e: GetCredentialCancellationException) {
+      Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+      AuthSignInResult.Cancelled
+    } catch (e: NoCredentialException) {
+      Log.w(TAG, "No Google account found on device/emulator", e)
+      AuthSignInResult.Error(
+        "No Google account found on this emulator or device. Open Android Settings > Passwords & accounts to sign into Google, then try again."
+      )
+    } catch (e: GetCredentialProviderConfigurationException) {
+      Log.e(TAG, "Credential provider configuration issue", e)
+      AuthSignInResult.Error(
+        "Google Play Services / Credential Manager is unavailable or outdated on this emulator. Update Google Play Services or use a Google Play emulator image."
+      )
+    } catch (e: GetCredentialUnsupportedException) {
+      Log.e(TAG, "Credential Manager unsupported on this device", e)
+      AuthSignInResult.Error(
+        "Google Sign-In is not supported on this emulator image. Please run on an emulator image with Google Play Services."
+      )
+    } catch (e: GetCredentialException) {
+      Log.e(TAG, "Credential Manager sign-in error", e)
+      AuthSignInResult.Error(e.errorMessage?.toString() ?: e.localizedMessage ?: "Google Sign-In failed")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Google Sign-In failed", e)
+      AuthSignInResult.Error(e.localizedMessage ?: "Sign in failed")
+    }
+  }
+
+  suspend fun signOut(context: Context) {
+    withContext(NonCancellable) {
+      try {
+        CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+      } catch (e: Exception) {
+        Log.w(TAG, "Failed to clear credential state: ${e.message}")
+      } finally {
+        auth.signOut()
+      }
+    }
+  }
+
+  suspend fun resolveOrCreateUserProfile(user: FirebaseUser): Result<UserProfile> {
+    val uid = user.uid
+    val emailLower = (user.email ?: "").trim().lowercase()
+    val displayName = user.displayName?.takeIf { it.isNotBlank() }
+      ?: emailLower.substringBefore("@").ifBlank { "Portal User" }
+    val userPath = "users/$uid"
+
+    return try {
+      val isBootstrappedSuperAdmin = user.isEmailVerified && emailLower == BOOTSTRAPPED_SUPER_ADMIN_EMAIL
+      val isAllowlistedSuperAdmin = if (isBootstrappedSuperAdmin) {
+        true
+      } else {
+        try {
+          db.collection("admins").document(uid).get().await().exists()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          false
+        }
+      }
+
+      val isActiveStaff = if (!isAllowlistedSuperAdmin && user.isEmailVerified && emailLower.isNotBlank()) {
+        try {
+          val staffDocId = PortalRepository.emailToKey(emailLower)
+          val staffSnap = db.collection("staff").document(staffDocId).get().await()
+          staffSnap.exists() && (staffSnap.getBoolean("active") == true)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          false
+        }
+      } else {
+        false
+      }
+
+      val resolvedRole = when {
+        isAllowlistedSuperAdmin -> UserRole.SUPER_ADMIN
+        isActiveStaff -> UserRole.STAFF
+        else -> UserRole.STUDENT
+      }
+
+      val userDocRef = db.collection("users").document(uid)
+      val existingSnap = userDocRef.get().await()
+      val safeEmail = emailLower.ifBlank { "$uid@portal.local" }.take(150)
+      val safeName = displayName.take(100)
+
+      if (!existingSnap.exists()) {
+        val payload = mapOf(
+          "uid" to uid,
+          "displayName" to safeName,
+          "email" to safeEmail,
+          "role" to resolvedRole.name,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        userDocRef.set(payload).await()
+      } else {
+        val currentRole = existingSnap.getString("role")
+        if (currentRole != resolvedRole.name) {
+          userDocRef.update(
+            mapOf(
+              "role" to resolvedRole.name,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          ).await()
+        }
+      }
+
+      // Log login event
+      try {
+        val logRef = db.collection("activity_logs").document()
+        logRef.set(
+          mapOf(
+            "actorUid" to uid,
+            "actorEmail" to safeEmail,
+            "actorName" to safeName,
+            "actorRole" to resolvedRole.name,
+            "studentId" to "",
+            "studentEmail" to if (resolvedRole == UserRole.STUDENT) safeEmail else "",
+            "action" to "LOGIN",
+            "details" to "${resolvedRole.displayLabel} signed in ($safeEmail)",
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } catch (_: Exception) {
+        // Non-blocking audit log
+      }
+
+      val finalSnap = userDocRef.get().await()
+      val profile = finalSnap.toObject(
+        UserProfile::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      ) ?: UserProfile(
+        id = uid,
+        uid = uid,
+        displayName = safeName,
+        email = safeEmail,
+        role = resolvedRole.name,
+      )
+      Result.success(profile)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, userPath)
+      Result.failure(e)
+    }
+  }
+
+  companion object {
+    private const val TAG = "AuthRepository"
+    const val BOOTSTRAPPED_SUPER_ADMIN_EMAIL = "echo.cloud76@gmail.com"
+  }
+}

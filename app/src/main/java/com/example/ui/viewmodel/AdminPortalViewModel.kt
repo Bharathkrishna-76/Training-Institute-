@@ -1,0 +1,903 @@
+package com.example.ui.viewmodel
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.ActivityLog
+import com.example.data.model.Course
+import com.example.data.model.CourseMaterial
+import com.example.data.model.MaterialFileType
+import com.example.data.model.StaffMember
+import com.example.data.model.StudentRecord
+import com.example.data.model.TestMode
+import com.example.data.model.TestQuestion
+import com.example.data.model.ParsedMcq
+import com.example.data.model.TestResult
+import com.example.data.model.UiState
+import com.example.data.model.UserRole
+import com.example.data.repository.DriveAuthResult
+import com.example.data.repository.GoogleDriveRepository
+import com.example.data.repository.PortalRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface PendingDriveAction {
+  data class UploadMaterial(
+    val course: Course,
+    val title: String,
+    val fileUri: Uri,
+    val mainFolderName: String = "",
+    val subFolderName: String = "",
+  ) : PendingDriveAction
+
+  data object SyncMasterGoogleSheet : PendingDriveAction
+}
+
+sealed interface AdminActionState {
+  data object Idle : AdminActionState
+  data class Busy(val label: String, val progress: Float? = null) : AdminActionState
+  data class NeedsDriveConsent(val pendingIntent: PendingIntent) : AdminActionState
+  data class ShareCsvFile(val file: java.io.File) : AdminActionState
+  data class Feedback(val message: String, val isError: Boolean = false) : AdminActionState
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AdminPortalViewModel(
+  private val portalRepository: PortalRepository,
+  private val driveRepository: GoogleDriveRepository,
+  val actorRole: UserRole,
+  val actorName: String,
+) : ViewModel() {
+
+  val isSuperAdmin: Boolean = actorRole == UserRole.SUPER_ADMIN
+
+  val studentsState: StateFlow<UiState<List<StudentRecord>>> =
+    portalRepository.observeAllStudents()
+      .map<List<StudentRecord>, UiState<List<StudentRecord>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "students") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val coursesState: StateFlow<UiState<List<Course>>> =
+    portalRepository.observeAllCourses()
+      .map<List<Course>, UiState<List<Course>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "courses") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val staffState: StateFlow<UiState<List<StaffMember>>> =
+    if (isSuperAdmin) {
+      portalRepository.observeAllStaff()
+        .map<List<StaffMember>, UiState<List<StaffMember>>> { UiState.Success(it) }
+        .catch { error -> emitStreamError(error, "staff") { emit(it) } }
+        .stateIn(
+          scope = viewModelScope,
+          started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+          initialValue = UiState.Loading,
+        )
+    } else {
+      MutableStateFlow(UiState.Success(emptyList()))
+    }
+
+  val activityLogsState: StateFlow<UiState<List<ActivityLog>>> =
+    portalRepository.observeActivityLogs()
+      .map<List<ActivityLog>, UiState<List<ActivityLog>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "activity logs") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val testQuestionsState: StateFlow<UiState<List<TestQuestion>>> =
+    portalRepository.observeAllTestQuestions()
+      .map<List<TestQuestion>, UiState<List<TestQuestion>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "test questions") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val testResultsState: StateFlow<UiState<List<TestResult>>> =
+    portalRepository.observeAllTestResults()
+      .map<List<TestResult>, UiState<List<TestResult>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "test results") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  private val _selectedCourseId = MutableStateFlow<String?>(null)
+  val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()
+
+  val selectedCourseMaterialsState: StateFlow<UiState<List<CourseMaterial>>> =
+    _selectedCourseId
+      .flatMapLatest { courseId ->
+        if (courseId.isNullOrBlank()) {
+          flowOf<UiState<List<CourseMaterial>>>(UiState.Success(emptyList()))
+        } else {
+          portalRepository.observeAllMaterialsForCourse(courseId)
+            .map<List<CourseMaterial>, UiState<List<CourseMaterial>>> { UiState.Success(it) }
+            .catch { error -> emitStreamError(error, "materials") { emit(it) } }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  private val _actionState = MutableStateFlow<AdminActionState>(AdminActionState.Idle)
+  val actionState: StateFlow<AdminActionState> = _actionState.asStateFlow()
+
+  private val _materialOpenState = MutableStateFlow<MaterialOpenState>(MaterialOpenState.Idle)
+  val materialOpenState: StateFlow<MaterialOpenState> = _materialOpenState.asStateFlow()
+
+  private val _syncedSheetInfo = MutableStateFlow<Pair<String?, Long?>>(null to null)
+  val syncedSheetInfo: StateFlow<Pair<String?, Long?>> = _syncedSheetInfo.asStateFlow()
+
+  private var pendingDriveAction: PendingDriveAction? = null
+
+  fun refreshSyncedSheetInfo(context: Context) {
+    _syncedSheetInfo.value = driveRepository.getLastSyncedSheetInfo(context)
+  }
+
+  fun selectCourse(courseId: String?) {
+    _selectedCourseId.value = courseId
+  }
+
+  fun clearActionState() {
+    _actionState.value = AdminActionState.Idle
+  }
+
+  fun clearMaterialOpenState() {
+    _materialOpenState.value = MaterialOpenState.Idle
+  }
+
+  fun openMaterial(context: Context, material: CourseMaterial) {
+    viewModelScope.launch {
+      _materialOpenState.value = MaterialOpenState.Loading(material.title)
+      portalRepository.logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "OPEN_MATERIAL",
+        details = "${actorRole.displayLabel} viewed ${material.fileType}: ${material.title}",
+      )
+      if (material.parsedType == MaterialFileType.PDF) {
+        val cacheResult = driveRepository.downloadMaterialToCache(context, material)
+        cacheResult.fold(
+          onSuccess = { cachedFile ->
+            _materialOpenState.value = MaterialOpenState.PdfReady(material, cachedFile)
+          },
+          onFailure = {
+            val previewUrl = buildDrivePreviewUrl(material)
+            _materialOpenState.value = if (previewUrl != null) {
+              MaterialOpenState.DocumentPreviewReady(material, previewUrl)
+            } else {
+              MaterialOpenState.Message("Unable to open PDF inside viewer.")
+            }
+          },
+        )
+      } else {
+        val previewUrl = buildDrivePreviewUrl(material)
+        _materialOpenState.value = if (previewUrl != null) {
+          MaterialOpenState.DocumentPreviewReady(material, previewUrl)
+        } else {
+          MaterialOpenState.Message("Preview unavailable for this file.")
+        }
+      }
+    }
+  }
+
+  // --- SUPER ADMIN ONLY OPERATIONS ---
+
+  fun addStaffMember(fullName: String, email: String, department: String, designation: String) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Adding staff member...")
+      val result = portalRepository.addStaffMember(fullName, email, department, designation)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Staff member added.") },
+        onFailure = { AdminActionState.Feedback(it.localizedMessage ?: "Failed to add staff", isError = true) },
+      )
+    }
+  }
+
+  fun toggleStaffActive(staff: StaffMember, active: Boolean) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      val result = portalRepository.toggleStaffActive(staff, active)
+      result.onFailure {
+        _actionState.value = AdminActionState.Feedback(it.localizedMessage ?: "Failed to update staff", isError = true)
+      }
+    }
+  }
+
+  fun deleteStaffMember(staffId: String) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      val result = portalRepository.deleteStaffMember(staffId)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Staff member removed.") },
+        onFailure = { AdminActionState.Feedback(it.localizedMessage ?: "Failed to delete staff", isError = true) },
+      )
+    }
+  }
+
+  fun addStudent(
+    fullName: String,
+    email: String,
+    phone: String,
+    batchName: String,
+    enrollmentNumber: String,
+    assignedCourseIds: List<String>,
+    licenseExpiryMillis: Long,
+    active: Boolean,
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Adding student...")
+      val result = portalRepository.addStudent(
+        fullName = fullName,
+        email = email,
+        phone = phone,
+        batchName = batchName,
+        enrollmentNumber = enrollmentNumber,
+        assignedCourseIds = assignedCourseIds,
+        licenseExpiryMillis = licenseExpiryMillis,
+        active = active,
+      )
+      _actionState.value = result.fold(
+        onSuccess = {
+          AdminActionState.Feedback("Student added. Profile setup popup will open on their 1st login.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to add student", isError = true)
+        },
+      )
+    }
+  }
+
+  fun editStudent(
+    existingStudent: StudentRecord,
+    fullName: String,
+    email: String,
+    phone: String,
+    batchName: String,
+    enrollmentNumber: String,
+    assignedCourseIds: List<String>,
+    licenseExpiryMillis: Long,
+    active: Boolean,
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Updating student...")
+      val result = portalRepository.editStudent(
+        existingStudent = existingStudent,
+        fullName = fullName,
+        email = email,
+        phone = phone,
+        batchName = batchName,
+        enrollmentNumber = enrollmentNumber,
+        assignedCourseIds = assignedCourseIds,
+        licenseExpiryMillis = licenseExpiryMillis,
+        active = active,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Student record updated.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update student", isError = true)
+        },
+      )
+    }
+  }
+
+  fun extendLicense(student: StudentRecord, newExpiryMillis: Long) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Extending license...")
+      val result = portalRepository.extendStudentLicense(student, newExpiryMillis)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Student license extended.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to extend license", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deleteStudent(student: StudentRecord) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Removing student...")
+      val result = portalRepository.deleteStudent(student)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Student removed.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to delete student", isError = true)
+        },
+      )
+    }
+  }
+
+  fun createCourse(
+    title: String,
+    code: String,
+    category: String,
+    instructor: String,
+    description: String,
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Creating course...")
+      val result = portalRepository.createCourse(title, code, category, instructor, description)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Course created.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to create course", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deleteCourse(course: Course) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Deleting course...")
+      val result = portalRepository.deleteCourse(course)
+      if (result.isSuccess && _selectedCourseId.value == course.id) {
+        _selectedCourseId.value = null
+      }
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Course deleted.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to delete course", isError = true)
+        },
+      )
+    }
+  }
+
+  fun uploadMaterialToGoogleDrive(
+    context: Context,
+    course: Course,
+    title: String,
+    fileUri: Uri,
+    mainFolderName: String = "",
+    subFolderName: String = "",
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      pendingDriveAction = PendingDriveAction.UploadMaterial(
+        course = course,
+        title = title,
+        fileUri = fileUri,
+        mainFolderName = mainFolderName,
+        subFolderName = subFolderName,
+      )
+      _actionState.value = AdminActionState.Busy("Authorizing Google Drive...", 0.05f)
+      when (val authRes = driveRepository.requestDriveAccessToken(context)) {
+        is DriveAuthResult.Authorized -> {
+          performDriveUpload(
+            context = context,
+            accessToken = authRes.accessToken,
+            course = course,
+            title = title,
+            fileUri = fileUri,
+            mainFolderName = mainFolderName,
+            subFolderName = subFolderName,
+          )
+        }
+        is DriveAuthResult.NeedsConsent -> {
+          _actionState.value = AdminActionState.NeedsDriveConsent(authRes.pendingIntent)
+        }
+        is DriveAuthResult.Error -> {
+          pendingDriveAction = null
+          _actionState.value = AdminActionState.Feedback(authRes.message, isError = true)
+        }
+      }
+    }
+  }
+
+  fun syncMasterGoogleSheet(context: Context) {
+    viewModelScope.launch {
+      pendingDriveAction = PendingDriveAction.SyncMasterGoogleSheet
+      _actionState.value = AdminActionState.Busy("Authorizing Google Drive for Google Sheet sync...", 0.2f)
+      when (val authRes = driveRepository.requestDriveAccessToken(context)) {
+        is DriveAuthResult.Authorized -> {
+          performGoogleSheetSync(context, authRes.accessToken)
+        }
+        is DriveAuthResult.NeedsConsent -> {
+          _actionState.value = AdminActionState.NeedsDriveConsent(authRes.pendingIntent)
+        }
+        is DriveAuthResult.Error -> {
+          pendingDriveAction = null
+          _actionState.value = AdminActionState.Feedback(authRes.message, isError = true)
+        }
+      }
+    }
+  }
+
+  fun exportMasterSheetCsv(context: Context) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Generating CSV Master Sheet...", 0.5f)
+      val students = (studentsState.value as? UiState.Success)?.data.orEmpty()
+      val courses = (coursesState.value as? UiState.Success)?.data.orEmpty()
+      val results = (testResultsState.value as? UiState.Success)?.data.orEmpty()
+      val res = driveRepository.exportMasterSheetCsvFile(context, students, courses, results)
+      _actionState.value = res.fold(
+        onSuccess = { file -> AdminActionState.ShareCsvFile(file) },
+        onFailure = { error ->
+          AdminActionState.Feedback(error.localizedMessage ?: "Failed to export CSV", isError = true)
+        },
+      )
+    }
+  }
+
+  fun handleDriveConsentResult(context: Context, intentData: Intent?) {
+    val queued = pendingDriveAction
+    if (queued == null) {
+      _actionState.value = AdminActionState.Idle
+      return
+    }
+    viewModelScope.launch {
+      val tokenResult = driveRepository.extractAccessTokenFromIntent(context, intentData)
+      tokenResult.fold(
+        onSuccess = { token ->
+          when (queued) {
+            is PendingDriveAction.UploadMaterial -> {
+              performDriveUpload(
+                context = context,
+                accessToken = token,
+                course = queued.course,
+                title = queued.title,
+                fileUri = queued.fileUri,
+                mainFolderName = queued.mainFolderName,
+                subFolderName = queued.subFolderName,
+              )
+            }
+            PendingDriveAction.SyncMasterGoogleSheet -> {
+              performGoogleSheetSync(context, token)
+            }
+          }
+        },
+        onFailure = { error ->
+          pendingDriveAction = null
+          _actionState.value = AdminActionState.Feedback(
+            error.localizedMessage ?: "Google Drive permission was not granted",
+            isError = true,
+          )
+        },
+      )
+    }
+  }
+
+  fun addDriveLinkMaterial(
+    course: Course,
+    title: String,
+    fileName: String,
+    fileType: MaterialFileType,
+    driveUrl: String,
+    mainFolderName: String = "",
+    subFolderName: String = "",
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Saving material link...")
+      val extractedId = extractDriveIdFromUrl(driveUrl)
+      val result = portalRepository.addCourseMaterial(
+        course = course,
+        title = title,
+        fileName = fileName.ifBlank { "${title.trim()}.${fileType.extension}" },
+        fileType = fileType,
+        mimeType = fileType.defaultMimeType,
+        fileSizeBytes = 0L,
+        driveFileId = extractedId,
+        downloadUrl = driveUrl.trim(),
+        actorRole = actorRole,
+        actorName = actorName,
+        mainFolderName = mainFolderName,
+        subFolderName = subFolderName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Material added to ${course.code}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to save material", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deleteMaterial(courseId: String, materialId: String) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Removing material...")
+      val result = portalRepository.deleteCourseMaterial(courseId, materialId)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Material removed.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to remove material", isError = true)
+        },
+      )
+    }
+  }
+
+  // --- STAFF & SUPER ADMIN OPERATIONS ---
+
+  fun addTestQuestion(
+    course: Course,
+    testMode: TestMode,
+    questionText: String,
+    options: List<String>,
+    correctOptionIndex: Int,
+    includeInPractice: Boolean = (testMode == TestMode.PRACTICE),
+    includeInFinal: Boolean = (testMode != TestMode.PRACTICE),
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Saving MCQ question...")
+      val result = portalRepository.addTestQuestion(
+        course = course,
+        testMode = testMode,
+        questionText = questionText,
+        options = options,
+        correctOptionIndex = correctOptionIndex,
+        actorRole = actorRole,
+        actorName = actorName,
+        includeInPractice = includeInPractice,
+        includeInFinal = includeInFinal,
+      )
+      val targetLabel = if (includeInPractice && includeInFinal) "Practice & Final" else testMode.label
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Added $targetLabel question to ${course.code}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to add question", isError = true)
+        },
+      )
+    }
+  }
+
+  fun addBulkTestQuestions(
+    course: Course,
+    questions: List<ParsedMcq>,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Importing ${questions.size} MCQ questions to ${course.code}...")
+      val result = portalRepository.addBulkTestQuestions(
+        course = course,
+        questions = questions,
+        includeInPractice = includeInPractice,
+        includeInFinal = includeInFinal,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      val modeDesc = when {
+        includeInPractice && includeInFinal -> "Both Practice & Final Exam"
+        includeInPractice -> "Practice Test only"
+        else -> "Final Exam only"
+      }
+      _actionState.value = result.fold(
+        onSuccess = { count ->
+          AdminActionState.Feedback("Imported $count MCQ question(s) to ${course.code} for $modeDesc.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(
+            it.localizedMessage ?: "Failed to import MCQ questions",
+            isError = true,
+          )
+        },
+      )
+    }
+  }
+
+  fun toggleQuestionExamInclusion(
+    question: TestQuestion,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+  ) {
+    viewModelScope.launch {
+      val result = portalRepository.updateQuestionExamInclusion(
+        question = question,
+        includeInPractice = includeInPractice,
+        includeInFinal = includeInFinal,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      result.onFailure {
+        _actionState.value = AdminActionState.Feedback(
+          it.localizedMessage ?: "Failed to update exam inclusion",
+          isError = true,
+        )
+      }
+    }
+  }
+
+  fun assignFinalExamQuestions(
+    course: Course,
+    selectedQuestionIds: Set<String>,
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Updating Final Exam question selection...")
+      val result = portalRepository.setFinalExamQuestionsForCourse(
+        course = course,
+        selectedFinalQuestionIds = selectedQuestionIds,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { count ->
+          AdminActionState.Feedback("Selected $count Final Exam question(s) for ${course.code}.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(
+            it.localizedMessage ?: "Failed to assign Final Exam questions",
+            isError = true,
+          )
+        },
+      )
+    }
+  }
+
+  fun deleteTestQuestion(question: TestQuestion) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Deleting question...")
+      val result = portalRepository.deleteTestQuestion(question)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Question removed.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to delete question", isError = true)
+        },
+      )
+    }
+  }
+
+  fun updateStudentTestPermissions(
+    student: StudentRecord,
+    practiceTestEnabled: Boolean,
+    finalTestEnabled: Boolean,
+    practiceQuestionLimit: Int = student.practiceQuestionLimit,
+    practiceTimeLimitMinutes: Int = student.practiceTimeLimitMinutes,
+    finalQuestionLimit: Int = student.finalQuestionLimit,
+    finalTimeLimitMinutes: Int = student.finalTimeLimitMinutes,
+    passingScorePercent: Int = student.passingScorePercent,
+    practiceAllowMultiple: Boolean = student.practiceAllowMultiple,
+    reexamEnabled: Boolean = student.reexamEnabled,
+  ) {
+    viewModelScope.launch {
+      val result = portalRepository.updateStudentTestPermissions(
+        student = student,
+        practiceTestEnabled = practiceTestEnabled,
+        finalTestEnabled = finalTestEnabled,
+        practiceQuestionLimit = practiceQuestionLimit,
+        practiceTimeLimitMinutes = practiceTimeLimitMinutes,
+        finalQuestionLimit = finalQuestionLimit,
+        finalTimeLimitMinutes = finalTimeLimitMinutes,
+        passingScorePercent = passingScorePercent,
+        practiceAllowMultiple = practiceAllowMultiple,
+        reexamEnabled = reexamEnabled,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = {
+          AdminActionState.Feedback("Updated test settings for ${student.fullName}.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update test access", isError = true)
+        },
+      )
+    }
+  }
+
+  fun resetPracticeAttempt(student: StudentRecord) {
+    viewModelScope.launch {
+      val result = portalRepository.resetStudentPracticeAttempt(student, actorRole, actorName)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Reset 1-Time Practice attempt for ${student.fullName}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to reset practice attempt", isError = true)
+        },
+      )
+    }
+  }
+
+  fun grantReexaminationToStudents(
+    students: List<StudentRecord>,
+    finalQuestionLimit: Int? = null,
+    finalTimeLimitMinutes: Int? = null,
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Granting Reexamination access...")
+      val result = portalRepository.grantReexaminationToStudents(
+        students = students,
+        finalQuestionLimit = finalQuestionLimit,
+        finalTimeLimitMinutes = finalTimeLimitMinutes,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { count ->
+          AdminActionState.Feedback("Reexamination enabled for $count selected student(s).")
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to grant reexamination", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deactivateStudent(student: StudentRecord) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Deactivating student...")
+      val result = portalRepository.deactivateStudent(student, actorRole, actorName)
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("${student.fullName} deactivated.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to deactivate student", isError = true)
+        },
+      )
+    }
+  }
+
+  private suspend fun performDriveUpload(
+    context: Context,
+    accessToken: String,
+    course: Course,
+    title: String,
+    fileUri: Uri,
+    mainFolderName: String = "",
+    subFolderName: String = "",
+  ) {
+    _actionState.value = AdminActionState.Busy("Uploading to Google Drive...", 0.15f)
+    val uploadRes = driveRepository.uploadCourseMaterialToDrive(
+      context = context,
+      accessToken = accessToken,
+      fileUri = fileUri,
+      courseCode = course.code,
+      mainFolderName = mainFolderName,
+      subFolderName = subFolderName,
+      onProgress = { pct ->
+        _actionState.value = AdminActionState.Busy("Uploading to Google Drive...", pct)
+      },
+    )
+    pendingDriveAction = null
+
+    uploadRes.fold(
+      onSuccess = { uploaded ->
+        _actionState.value = AdminActionState.Busy("Saving metadata to Firestore...", 0.95f)
+        val saveRes = portalRepository.addCourseMaterial(
+          course = course,
+          title = title,
+          fileName = uploaded.fileName,
+          fileType = uploaded.fileType,
+          mimeType = uploaded.mimeType,
+          fileSizeBytes = uploaded.fileSizeBytes,
+          driveFileId = uploaded.driveFileId,
+          downloadUrl = uploaded.webViewLink,
+          actorRole = actorRole,
+          actorName = actorName,
+          mainFolderName = uploaded.mainFolderName,
+          subFolderName = uploaded.subFolderName,
+        )
+        _actionState.value = saveRes.fold(
+          onSuccess = { AdminActionState.Feedback("Uploaded '${uploaded.fileName}' to Google Drive!") },
+          onFailure = {
+            AdminActionState.Feedback(it.localizedMessage ?: "Failed to save material", isError = true)
+          },
+        )
+      },
+      onFailure = { error ->
+        _actionState.value = AdminActionState.Feedback(
+          error.localizedMessage ?: "Google Drive upload failed",
+          isError = true,
+        )
+      },
+    )
+  }
+
+  private suspend fun performGoogleSheetSync(
+    context: Context,
+    accessToken: String,
+  ) {
+    _actionState.value = AdminActionState.Busy("Syncing Institute Roster & Exam Results to Google Sheet...", 0.65f)
+    val students = (studentsState.value as? UiState.Success)?.data.orEmpty()
+    val courses = (coursesState.value as? UiState.Success)?.data.orEmpty()
+    val results = (testResultsState.value as? UiState.Success)?.data.orEmpty()
+
+    val syncRes = driveRepository.syncMasterGoogleSheet(
+      context = context,
+      accessToken = accessToken,
+      students = students,
+      courses = courses,
+      results = results,
+    )
+    pendingDriveAction = null
+
+    syncRes.fold(
+      onSuccess = { synced ->
+        _syncedSheetInfo.value = synced.webViewLink to synced.syncedAtMillis
+        portalRepository.logActivity(
+          actorRole = actorRole,
+          actorName = actorName,
+          studentId = "",
+          studentEmail = "",
+          action = "SYNC_GOOGLE_SHEET",
+          details = "Synced ${synced.studentRows} student(s) & ${synced.resultRows} exam result(s) to Google Sheet",
+        )
+        _actionState.value = AdminActionState.Feedback(
+          "Google Sheet updated (${synced.studentRows} students, ${synced.resultRows} results)."
+        )
+      },
+      onFailure = { error ->
+        _actionState.value = AdminActionState.Feedback(
+          error.localizedMessage ?: "Google Sheet sync failed",
+          isError = true,
+        )
+      },
+    )
+  }
+
+  private suspend inline fun <T> emitStreamError(
+    error: Throwable,
+    label: String,
+    emit: (UiState<T>) -> Unit,
+  ) {
+    val firestoreError = generateSequence(error) { it.cause }
+      .filterIsInstance<FirebaseFirestoreException>()
+      .firstOrNull()
+    if (firestoreError == null && error is CancellationException) throw error
+    val rootError = firestoreError ?: error
+    Log.w(TAG, "Error observing $label", rootError)
+    emit(UiState.Error(rootError.message ?: "Failed to load $label"))
+  }
+
+  private fun extractDriveIdFromUrl(url: String): String {
+    val dMatch = Regex("/d/([a-zA-Z0-9_\\-]+)").find(url)
+    if (dMatch != null) return dMatch.groupValues[1]
+    val idMatch = Regex("[?&]id=([a-zA-Z0-9_\\-]+)").find(url)
+    return idMatch?.groupValues?.get(1).orEmpty()
+  }
+
+  private fun buildDrivePreviewUrl(material: CourseMaterial): String? {
+    if (material.driveFileId.isNotBlank()) {
+      return "https://drive.google.com/file/d/${material.driveFileId}/preview"
+    }
+    val raw = material.downloadUrl.trim()
+    if (!raw.startsWith("https://", ignoreCase = true)) return null
+    val dMatch = Regex("/d/([a-zA-Z0-9_\\-]+)").find(raw)
+    if (dMatch != null) {
+      return "https://drive.google.com/file/d/${dMatch.groupValues[1]}/preview"
+    }
+    return raw
+  }
+
+  private companion object {
+    const val TAG = "AdminPortalVM"
+    const val STOP_TIMEOUT_MILLIS = 5000L
+  }
+}
