@@ -48,12 +48,14 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,8 +99,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
@@ -107,23 +111,25 @@ import com.example.data.model.TestQuestion
 import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.ui.components.AppUpdateNotificationBanner
+import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.CategorySectionHeader
 import com.example.ui.components.CourseSummaryCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InAppDocumentPreviewDialog
 import com.example.ui.components.InitialsMonogram
+import com.example.ui.components.LaunchAppUpdateDialog
 import com.example.ui.components.LicenseStatusBadge
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
+import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.bounceClick
-import com.example.ui.theme.CobaltPrimary
+import com.example.ui.components.openAppUpdateLink
+import com.example.ui.components.portalDockItemColors
 import com.example.ui.theme.LocalPortalGlassTokens
-import com.example.ui.theme.StatusActiveEmerald
-import com.example.ui.theme.StatusExpiredBg
-import com.example.ui.theme.StatusExpiredCrimson
 import com.example.ui.viewmodel.AdminActionState
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.ui.viewmodel.MaterialOpenState
@@ -152,6 +158,7 @@ fun AdminPortalScreen(
   val actionState by viewModel.actionState.collectAsStateWithLifecycle()
   val materialOpenState by viewModel.materialOpenState.collectAsStateWithLifecycle()
   val syncedSheetInfo by viewModel.syncedSheetInfo.collectAsStateWithLifecycle()
+  val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showCreateCourseDialog by remember { mutableStateOf(false) }
@@ -159,6 +166,10 @@ fun AdminPortalScreen(
   var showAddStaffDialog by remember { mutableStateOf(false) }
   var showAddQuestionDialog by remember { mutableStateOf(false) }
   var showSelectFinalQuestionsDialog by remember { mutableStateOf(false) }
+  var showBulkUploadDialog by remember { mutableStateOf(false) }
+  var showLaunchUpdateDialog by remember { mutableStateOf(false) }
+  var showStaffUpdateDialog by remember { mutableStateOf(false) }
+  var dismissedUpdateVersionCode by rememberSaveable { mutableIntStateOf(0) }
   var editingStudent by remember { mutableStateOf<StudentRecord?>(null) }
   var showAddStudentDialog by remember { mutableStateOf(false) }
   var extendingStudent by remember { mutableStateOf<StudentRecord?>(null) }
@@ -170,6 +181,17 @@ fun AdminPortalScreen(
   var confirmDeleteQuestion by remember { mutableStateOf<TestQuestion?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
+  val isStaffUpdateAvailable = !isSuperAdmin &&
+    appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+
+  LaunchedEffect(isStaffUpdateAvailable, appUpdateRelease?.versionCode, appUpdateRelease?.mandatory) {
+    val rel = appUpdateRelease
+    if (isStaffUpdateAvailable && rel != null) {
+      if (rel.mandatory || rel.versionCode != dismissedUpdateVersionCode) {
+        showStaffUpdateDialog = true
+      }
+    }
+  }
 
   LaunchedEffect(Unit) {
     viewModel.refreshSyncedSheetInfo(context)
@@ -257,6 +279,40 @@ fun AdminPortalScreen(
   }
 
   // Dialogs
+  if (isSuperAdmin && showLaunchUpdateDialog) {
+    LaunchAppUpdateDialog(
+      existingRelease = appUpdateRelease,
+      currentVersionCode = BuildConfig.VERSION_CODE,
+      currentVersionName = BuildConfig.VERSION_NAME,
+      onPublish = { versionCode, versionName, title, notes, url, mandatory ->
+        showLaunchUpdateDialog = false
+        viewModel.publishAppUpdate(
+          versionCode = versionCode,
+          versionName = versionName,
+          releaseTitle = title,
+          releaseNotes = notes,
+          downloadUrl = url,
+          mandatory = mandatory,
+        )
+      },
+      onDismiss = { showLaunchUpdateDialog = false },
+    )
+  }
+
+  if (isStaffUpdateAvailable && showStaffUpdateDialog && appUpdateRelease != null) {
+    val activeRelease = appUpdateRelease!!
+    AppUpdatePromptDialog(
+      release = activeRelease,
+      currentVersionName = BuildConfig.VERSION_NAME,
+      currentVersionCode = BuildConfig.VERSION_CODE,
+      onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+      onDismiss = {
+        dismissedUpdateVersionCode = activeRelease.versionCode
+        showStaffUpdateDialog = false
+      },
+    )
+  }
+
   if (isSuperAdmin && showCreateCourseDialog) {
     CreateCourseDialog(
       onConfirm = { title, code, category, instructor, description ->
@@ -382,6 +438,23 @@ fun AdminPortalScreen(
         viewModel.assignFinalExamQuestions(course, selectedIds)
       },
       onDismiss = { showSelectFinalQuestionsDialog = false },
+    )
+  }
+
+  if (showBulkUploadDialog) {
+    BulkUploadMcqDialog(
+      courses = courses,
+      initialCourse = selectedCourse,
+      onConfirm = { course, questions, includeInPractice, includeInFinal ->
+        showBulkUploadDialog = false
+        viewModel.addBulkTestQuestions(
+          course = course,
+          questions = questions,
+          includeInPractice = includeInPractice,
+          includeInFinal = includeInFinal,
+        )
+      },
+      onDismiss = { showBulkUploadDialog = false },
     )
   }
 
@@ -519,6 +592,9 @@ fun AdminPortalScreen(
             colors = TopAppBarDefaults.topAppBarColors(
               containerColor = tokens.glassSurfaceElevated,
               scrolledContainerColor = tokens.glassSurfaceElevated,
+              titleContentColor = MaterialTheme.colorScheme.onSurface,
+              navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+              actionIconContentColor = MaterialTheme.colorScheme.onSurface,
             ),
             title = {
               Column {
@@ -594,7 +670,7 @@ fun AdminPortalScreen(
                 Icon(Icons.Filled.Add, contentDescription = "Add new student")
               }
             }
-            selectedTab == 3 && selectedCourse == null && courses.isNotEmpty() -> {
+            selectedTab == 4 && selectedCourse == null && courses.isNotEmpty() -> {
               FloatingActionButton(
                 onClick = { showAddQuestionDialog = true },
                 modifier = Modifier
@@ -608,36 +684,46 @@ fun AdminPortalScreen(
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
-            NavigationBar(
-              containerColor = tokens.glassSurfaceElevated,
-              windowInsets = WindowInsets.navigationBars,
-            ) {
+            val dockColors = portalDockItemColors()
+            PortalFloatingDock {
               NavigationBarItem(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
                 icon = { Icon(Icons.Filled.Analytics, contentDescription = "Results & Analytics") },
-                label = { Text("Results") },
+                label = { Text("Results", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("admin_tab_analytics"),
               )
               NavigationBarItem(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
                 icon = { Icon(Icons.Filled.MenuBook, contentDescription = "Courses") },
-                label = { Text("Courses") },
+                label = { Text("Courses", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("admin_tab_courses"),
               )
               NavigationBarItem(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
                 icon = { Icon(Icons.Filled.School, contentDescription = "Students") },
-                label = { Text("Students") },
+                label = { Text("Students", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("admin_tab_students"),
               )
               NavigationBarItem(
                 selected = selectedTab == 3,
                 onClick = { selectedTab = 3 },
-                icon = { Icon(fourthTabIcon, contentDescription = fourthTabLabel) },
-                label = { Text(fourthTabLabel) },
+                icon = { Icon(Icons.Filled.History, contentDescription = "Logs & Sync") },
+                label = { Text("Logs", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
+                modifier = Modifier.testTag("admin_tab_sheet_sync"),
+              )
+              NavigationBarItem(
+                selected = selectedTab == 4,
+                onClick = { selectedTab = 4 },
+                icon = { Icon(Icons.Filled.Quiz, contentDescription = fourthTabLabel) },
+                label = { Text(if (isSuperAdmin) "Exams" else "Exams", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("admin_tab_exams_staff"),
               )
             }
@@ -652,6 +738,7 @@ fun AdminPortalScreen(
           if (isExpanded && selectedCourse == null) {
             NavigationRail(
               containerColor = tokens.glassSurfaceElevated,
+              contentColor = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.fillMaxHeight(),
             ) {
               NavigationRailItem(
@@ -675,7 +762,13 @@ fun AdminPortalScreen(
               NavigationRailItem(
                 selected = selectedTab == 3,
                 onClick = { selectedTab = 3 },
-                icon = { Icon(fourthTabIcon, contentDescription = fourthTabLabel) },
+                icon = { Icon(Icons.Filled.History, contentDescription = "Logs & Sync") },
+                label = { Text("Logs & Sync") },
+              )
+              NavigationRailItem(
+                selected = selectedTab == 4,
+                onClick = { selectedTab = 4 },
+                icon = { Icon(Icons.Filled.Quiz, contentDescription = fourthTabLabel) },
                 label = { Text(fourthTabLabel) },
               )
             }
@@ -737,6 +830,16 @@ fun AdminPortalScreen(
                 }
               }
 
+              if (isStaffUpdateAvailable && appUpdateRelease != null) {
+                val activeRelease = appUpdateRelease!!
+                AppUpdateNotificationBanner(
+                  release = activeRelease,
+                  currentVersionName = BuildConfig.VERSION_NAME,
+                  onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+                  onDetailsClick = { showStaffUpdateDialog = true },
+                )
+              }
+
               AnimatedContent(
                 targetState = (selectedCourse?.id ?: "TAB_$selectedTab"),
                 transitionSpec = {
@@ -763,17 +866,6 @@ fun AdminPortalScreen(
                       students = students,
                       courses = courses,
                       testResultsState = testResultsState,
-                      activityLogsState = logsState,
-                      syncedSheetUrl = syncedSheetInfo.first,
-                      syncedSheetAtMillis = syncedSheetInfo.second,
-                      onSyncGoogleSheet = { viewModel.syncMasterGoogleSheet(context) },
-                      onExportCsvSheet = { viewModel.exportMasterSheetCsv(context) },
-                      onOpenGoogleSheet = { url ->
-                        try {
-                          context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        } catch (_: Exception) {
-                        }
-                      },
                       onGrantReexamForStudent = { student ->
                         bulkReexamStudents = listOf(student)
                       },
@@ -818,6 +910,23 @@ fun AdminPortalScreen(
                       onDeactivateStudent = { confirmDeactivateStudent = it },
                       onDeleteStudent = { confirmDeleteStudent = it },
                     )
+                    3 -> AdminLogsAndSyncHubTab(
+                      isSuperAdmin = isSuperAdmin,
+                      activityLogsState = logsState,
+                      syncedSheetUrl = syncedSheetInfo.first,
+                      syncedSheetAtMillis = syncedSheetInfo.second,
+                      onSyncGoogleSheet = { viewModel.syncMasterGoogleSheet(context) },
+                      onExportCsvSheet = { viewModel.exportMasterSheetCsv(context) },
+                      onOpenGoogleSheet = { url ->
+                        openAppUpdateLink(context, url)
+                      },
+                      appUpdateRelease = appUpdateRelease,
+                      currentVersionCode = BuildConfig.VERSION_CODE,
+                      currentVersionName = BuildConfig.VERSION_NAME,
+                      onLaunchAppUpdateClick = { showLaunchUpdateDialog = true },
+                      onToggleAppUpdateActive = { active -> viewModel.toggleAppUpdateActive(active) },
+                      onInstallAppUpdate = { url -> openAppUpdateLink(context, url) },
+                    )
                     else -> AdminExamsAndStaffTab(
                       isSuperAdmin = isSuperAdmin,
                       courses = courses,
@@ -827,6 +936,7 @@ fun AdminPortalScreen(
                       onToggleStaffActive = { staff, active -> viewModel.toggleStaffActive(staff, active) },
                       onDeleteStaff = { staff -> viewModel.deleteStaffMember(staff.id) },
                       onAddQuestionClick = { showAddQuestionDialog = true },
+                      onBulkUploadQuestionsClick = { showBulkUploadDialog = true },
                       onDeleteQuestion = { question -> confirmDeleteQuestion = question },
                       onSelectFinalQuestionsClick = { showSelectFinalQuestionsDialog = true },
                       onToggleQuestionFinal = { question, includeInFinal ->
@@ -995,6 +1105,7 @@ private fun AdminCourseMaterialsView(
   onOpenMaterial: (CourseMaterial) -> Unit,
   onDeleteMaterial: (CourseMaterial) -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
@@ -1006,13 +1117,13 @@ private fun AdminCourseMaterialsView(
       GlassCard(
         modifier = Modifier.fillMaxWidth(),
         elevated = true,
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
             text = "${course.code} • ${course.category} • ${course.enrolledEmails.size} enrolled students",
             style = MaterialTheme.typography.labelSmall,
-            color = CobaltPrimary,
+            color = tokens.primaryAccent,
             fontWeight = FontWeight.Bold,
           )
           Text(
@@ -1261,11 +1372,12 @@ private fun AdminStudentsTab(
           }
         } else {
           items(filtered, key = { it.id }) { student ->
+            val tokens = LocalPortalGlassTokens.current
             val lowestScore = lowestFailedScoreByStudentId[student.id]
             val isCheckedForReexam = student.id in selectedReexamIds
             val cardAccent = when {
-              lowestScore != null || !student.active || student.isLicenseExpired(now) -> StatusExpiredCrimson
-              else -> StatusActiveEmerald
+              lowestScore != null || !student.active || student.isLicenseExpired(now) -> tokens.dangerText
+              else -> tokens.successText
             }
 
             GlassCard(
@@ -1336,10 +1448,10 @@ private fun AdminStudentsTab(
                   ) {
                     LicenseStatusBadge(student = student)
                     if (lowestScore != null) {
-                      Surface(color = StatusExpiredBg, shape = RoundedCornerShape(6.dp)) {
+                      Surface(color = tokens.dangerBg, shape = RoundedCornerShape(6.dp)) {
                         Text(
                           text = "Low Score: $lowestScore%",
-                          color = StatusExpiredCrimson,
+                          color = tokens.dangerText,
                           style = MaterialTheme.typography.labelSmall,
                           fontWeight = FontWeight.Bold,
                           modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MenuBook
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -104,7 +106,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.StudentRecord
@@ -113,6 +118,8 @@ import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.AnimatedExamTimer
+import com.example.ui.components.AppUpdateNotificationBanner
+import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.CategorySectionHeader
 import com.example.ui.components.CourseSummaryCard
@@ -122,21 +129,16 @@ import com.example.ui.components.InitialsMonogram
 import com.example.ui.components.LicenseStatusBadge
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
+import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.PortalWishesCatalog
 import com.example.ui.components.SecureDialogWindowFlag
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
-import com.example.ui.theme.CobaltContainer
-import com.example.ui.theme.CobaltPrimary
+import com.example.ui.components.openAppUpdateLink
+import com.example.ui.components.portalDockItemColors
 import com.example.ui.theme.LocalPortalGlassTokens
-import com.example.ui.theme.StatusActiveBg
-import com.example.ui.theme.StatusActiveEmerald
-import com.example.ui.theme.StatusExpiredBg
-import com.example.ui.theme.StatusExpiredCrimson
-import com.example.ui.theme.StatusWarningAmber
-import com.example.ui.theme.StatusWarningBg
 import com.example.ui.viewmodel.ExamSessionState
 import com.example.ui.viewmodel.MaterialOpenState
 import com.example.ui.viewmodel.StudentPortalViewModel
@@ -161,13 +163,26 @@ fun StudentPortalScreen(
   val profileSetupError by viewModel.profileSetupError.collectAsStateWithLifecycle()
   val materialOpenState by viewModel.materialOpenState.collectAsStateWithLifecycle()
   val examSessionState by viewModel.examSessionState.collectAsStateWithLifecycle()
+  val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  var showUpdateDialog by remember { mutableStateOf(false) }
+  var dismissedUpdateVersionCode by rememberSaveable { mutableIntStateOf(0) }
   val snackbarHostState = remember { SnackbarHostState() }
 
   val studentRecord = (studentRecordState as? UiState.Success)?.data
   val enrolledCourses = (enrolledCoursesState as? UiState.Success)?.data.orEmpty()
   val selectedCourse = enrolledCourses.firstOrNull { it.id == selectedCourseId }
+  val isUpdateAvailable = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+
+  LaunchedEffect(isUpdateAvailable, appUpdateRelease?.versionCode, appUpdateRelease?.mandatory) {
+    val rel = appUpdateRelease
+    if (isUpdateAvailable && rel != null) {
+      if (rel.mandatory || rel.versionCode != dismissedUpdateVersionCode) {
+        showUpdateDialog = true
+      }
+    }
+  }
 
   // Tests tab stays COMPLETELY HIDDEN unless Staff or Super Admin has enabled Practice, Final, or Reexam access
   val hasTestAccess = studentRecord?.hasAnyTestPermission() == true
@@ -176,6 +191,20 @@ fun StudentPortalScreen(
     if (!hasTestAccess && selectedTab == 2) {
       selectedTab = 0
     }
+  }
+
+  if (isUpdateAvailable && showUpdateDialog && appUpdateRelease != null && examSessionState is ExamSessionState.Idle) {
+    val activeRelease = appUpdateRelease!!
+    AppUpdatePromptDialog(
+      release = activeRelease,
+      currentVersionName = BuildConfig.VERSION_NAME,
+      currentVersionCode = BuildConfig.VERSION_CODE,
+      onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+      onDismiss = {
+        dismissedUpdateVersionCode = activeRelease.versionCode
+        showUpdateDialog = false
+      },
+    )
   }
 
   // Automatically open 1st-time login profile setup popup when student logs in first time
@@ -242,12 +271,16 @@ fun StudentPortalScreen(
             colors = TopAppBarDefaults.topAppBarColors(
               containerColor = tokens.glassSurfaceElevated,
               scrolledContainerColor = tokens.glassSurfaceElevated,
+              titleContentColor = MaterialTheme.colorScheme.onSurface,
+              navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+              actionIconContentColor = MaterialTheme.colorScheme.onSurface,
             ),
             title = {
               Column {
                 Text(
                   text = selectedCourse?.title ?: "Student Learning Portal",
                   style = MaterialTheme.typography.titleLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                   text = selectedCourse?.let { "${it.code} • ${it.category} • ${it.instructor}" }
@@ -287,15 +320,14 @@ fun StudentPortalScreen(
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
-            NavigationBar(
-              containerColor = tokens.glassSurfaceElevated,
-              windowInsets = WindowInsets.navigationBars,
-            ) {
+            val dockColors = portalDockItemColors()
+            PortalFloatingDock {
               NavigationBarItem(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
                 icon = { Icon(Icons.Filled.MenuBook, contentDescription = "My Courses") },
-                label = { Text("My Courses") },
+                label = { Text("Courses", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("student_tab_courses"),
               )
               if (hasTestAccess) {
@@ -303,7 +335,8 @@ fun StudentPortalScreen(
                   selected = selectedTab == 2,
                   onClick = { selectedTab = 2 },
                   icon = { Icon(Icons.Filled.Quiz, contentDescription = "Online Tests") },
-                  label = { Text("Tests") },
+                  label = { Text("Tests", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                  colors = dockColors,
                   modifier = Modifier.testTag("student_tab_tests"),
                 )
               }
@@ -311,7 +344,8 @@ fun StudentPortalScreen(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
                 icon = { Icon(Icons.Filled.Person, contentDescription = "My Profile") },
-                label = { Text("Profile") },
+                label = { Text("Profile", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                colors = dockColors,
                 modifier = Modifier.testTag("student_tab_profile"),
               )
             }
@@ -381,6 +415,16 @@ fun StudentPortalScreen(
                 }
               }
 
+              if (isUpdateAvailable && appUpdateRelease != null) {
+                val activeRelease = appUpdateRelease!!
+                AppUpdateNotificationBanner(
+                  release = activeRelease,
+                  currentVersionName = BuildConfig.VERSION_NAME,
+                  onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+                  onDetailsClick = { showUpdateDialog = true },
+                )
+              }
+
               AnimatedContent(
                 targetState = (selectedCourse?.id ?: "TAB_$selectedTab"),
                 transitionSpec = {
@@ -423,6 +467,8 @@ fun StudentPortalScreen(
                       profile = profile,
                       studentRecord = studentRecord,
                       assignedCourseCount = enrolledCourses.size,
+                      appUpdateRelease = appUpdateRelease,
+                      onInstallUpdate = { url -> openAppUpdateLink(context, url) },
                       onSignOut = onSignOut,
                     )
                   }
@@ -442,6 +488,7 @@ internal fun StudentTestsTab(
   courses: List<Course>,
   onStartExam: (Course, TestMode) -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val isLicenseBlocked = studentRecord.isLicenseExpired()
 
   LazyColumn(
@@ -456,7 +503,7 @@ internal fun StudentTestsTab(
         modifier = Modifier
           .fillMaxWidth()
           .testTag("pre_exam_best_wishes_banner"),
-        accentColor = StatusActiveEmerald,
+        accentColor = tokens.successText,
       ) {
         Column(
           modifier = Modifier.padding(14.dp),
@@ -466,7 +513,7 @@ internal fun StudentTestsTab(
             text = PortalWishesCatalog.examBestWishesGreeting(studentRecord.fullName),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = StatusActiveEmerald,
+            color = tokens.successText,
           )
           Text(
             text = "Read each question carefully before submitting.",
@@ -480,7 +527,7 @@ internal fun StudentTestsTab(
     item {
       GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
       ) {
         Row(
           modifier = Modifier.padding(14.dp),
@@ -490,7 +537,7 @@ internal fun StudentTestsTab(
           Icon(
             imageVector = Icons.Filled.Security,
             contentDescription = null,
-            tint = CobaltPrimary,
+            tint = tokens.primaryAccent,
           )
           Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -511,14 +558,14 @@ internal fun StudentTestsTab(
     if (isLicenseBlocked) {
       item {
         Surface(
-          color = StatusExpiredBg,
+          color = tokens.dangerBg,
           shape = MaterialTheme.shapes.medium,
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
             text = "Your license has expired or is inactive. Contact your institute administrator to unlock online exams.",
             style = MaterialTheme.typography.bodySmall,
-            color = StatusExpiredCrimson,
+            color = tokens.dangerText,
             modifier = Modifier.padding(14.dp),
           )
         }
@@ -541,7 +588,7 @@ internal fun StudentTestsTab(
           modifier = Modifier
             .fillMaxWidth()
             .testTag("student_exam_course_${course.id}"),
-          accentColor = CobaltPrimary,
+          accentColor = tokens.primaryAccent,
         ) {
           Column(
             modifier = Modifier
@@ -578,8 +625,8 @@ internal fun StudentTestsTab(
                 questionCount = practiceQty,
                 timeLimitMinutes = practiceTimeMin,
                 extraBadge = attemptLabel,
-                badgeColor = StatusWarningBg,
-                badgeTextColor = StatusWarningAmber,
+                badgeColor = tokens.warningBg,
+                badgeTextColor = tokens.warningText,
                 enabled = canStartPractice,
                 buttonTag = "start_practice_${course.id}",
                 buttonText = when {
@@ -602,8 +649,8 @@ internal fun StudentTestsTab(
                 questionCount = finalQty,
                 timeLimitMinutes = finalTimeMin,
                 extraBadge = finalAttemptLabel,
-                badgeColor = CobaltContainer,
-                badgeTextColor = CobaltPrimary,
+                badgeColor = tokens.primaryAccentBg,
+                badgeTextColor = tokens.primaryAccent,
                 enabled = canStartFinal,
                 buttonTag = "start_final_${course.id}",
                 buttonText = when {
@@ -624,8 +671,8 @@ internal fun StudentTestsTab(
                 questionCount = reexamQty,
                 timeLimitMinutes = reexamTimeMin,
                 extraBadge = "Taken: ${studentRecord.reexamAttemptsUsed}x",
-                badgeColor = StatusExpiredBg,
-                badgeTextColor = StatusExpiredCrimson,
+                badgeColor = tokens.dangerBg,
+                badgeTextColor = tokens.dangerText,
                 enabled = !isLicenseBlocked && reexamQty > 0L && studentRecord.canTakeReexam(),
                 buttonTag = "start_reexam_${course.id}",
                 buttonText = if (reexamQty <= 0L) "No Questions" else "Start Reexam",
@@ -795,12 +842,14 @@ internal fun OnlineMcqExamDialog(
     // Enforce FLAG_SECURE inside the exam dialog window as well
     SecureDialogWindowFlag()
 
+    val tokens = LocalPortalGlassTokens.current
     Surface(
       modifier = Modifier
         .fillMaxSize()
         .padding(12.dp),
       shape = MaterialTheme.shapes.large,
       color = MaterialTheme.colorScheme.surface,
+      contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
       when (examSessionState) {
         is ExamSessionState.Loading -> {
@@ -818,7 +867,7 @@ internal fun OnlineMcqExamDialog(
               Text(
                 text = PortalWishesCatalog.examBestWishesGreeting(),
                 style = MaterialTheme.typography.bodySmall,
-                color = StatusActiveEmerald,
+                color = tokens.successText,
                 fontWeight = FontWeight.SemiBold,
               )
             }
@@ -858,7 +907,7 @@ internal fun OnlineMcqExamDialog(
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               Surface(
-                color = if (practiceReport.passed) StatusActiveBg else StatusWarningBg,
+                color = if (practiceReport.passed) tokens.successBg else tokens.warningBg,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -874,7 +923,7 @@ internal fun OnlineMcqExamDialog(
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (practiceReport.passed) StatusActiveEmerald else StatusWarningAmber,
+                    color = if (practiceReport.passed) tokens.successText else tokens.warningText,
                   )
                   Text(
                     text = "${examSessionState.courseTitle} • Score: ${practiceReport.scorePercent}% (${practiceReport.correctAnswers}/${practiceReport.totalQuestions} Correct)",
@@ -910,11 +959,11 @@ internal fun OnlineMcqExamDialog(
                   val yourAns = parts.getOrNull(2).orEmpty()
                   val correctAns = parts.getOrNull(3).orEmpty()
                   val isOk = status == "OK"
-                  val bg = if (isOk) StatusActiveBg else StatusExpiredBg
-                  val fg = if (isOk) StatusActiveEmerald else StatusExpiredCrimson
+                  val bg = if (isOk) tokens.successBg else tokens.dangerBg
+                  val fg = if (isOk) tokens.successText else tokens.dangerText
 
                   Surface(
-                    color = bg.copy(alpha = 0.7f),
+                    color = bg,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                   ) {
@@ -937,7 +986,7 @@ internal fun OnlineMcqExamDialog(
                         Text(
                           text = "Correct Answer: $correctAns",
                           style = MaterialTheme.typography.bodySmall,
-                          color = StatusActiveEmerald,
+                          color = tokens.successText,
                           fontWeight = FontWeight.Bold,
                         )
                       }
@@ -966,7 +1015,7 @@ internal fun OnlineMcqExamDialog(
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               Surface(
-                color = StatusActiveBg,
+                color = tokens.successBg,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.size(72.dp),
               ) {
@@ -974,7 +1023,7 @@ internal fun OnlineMcqExamDialog(
                   Icon(
                     imageVector = Icons.Filled.CheckCircle,
                     contentDescription = "Submitted",
-                    tint = StatusActiveEmerald,
+                    tint = tokens.successText,
                     modifier = Modifier.size(42.dp),
                   )
                 }
@@ -1082,7 +1131,7 @@ internal fun OnlineMcqExamDialog(
                 Text(
                   text = "🍀 All the Best!",
                   style = MaterialTheme.typography.labelSmall,
-                  color = StatusActiveEmerald,
+                  color = tokens.successText,
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.testTag("exam_dialog_best_wishes"),
                 )
@@ -1103,7 +1152,7 @@ internal fun OnlineMcqExamDialog(
             if (isCountdown) {
               LinearProgressIndicator(
                 progress = { animatedTimeBar },
-                color = if (isLowTime) StatusExpiredCrimson else CobaltPrimary,
+                color = if (isLowTime) tokens.dangerText else tokens.primaryAccent,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                   .fillMaxWidth()
@@ -1129,7 +1178,7 @@ internal fun OnlineMcqExamDialog(
                   shape = RoundedCornerShape(8.dp),
                   color = when {
                     isCurrent -> MaterialTheme.colorScheme.primary
-                    isAnswered -> StatusActiveBg
+                    isAnswered -> tokens.successBg
                     else -> MaterialTheme.colorScheme.surfaceVariant
                   },
                 ) {
@@ -1139,7 +1188,7 @@ internal fun OnlineMcqExamDialog(
                     fontWeight = FontWeight.Bold,
                     color = when {
                       isCurrent -> MaterialTheme.colorScheme.onPrimary
-                      isAnswered -> StatusActiveEmerald
+                      isAnswered -> tokens.successText
                       else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1560,6 +1609,7 @@ private fun StudentCourseMaterialsContent(
   isLicenseBlocked: Boolean,
   onOpenMaterial: (CourseMaterial) -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -1569,13 +1619,13 @@ private fun StudentCourseMaterialsContent(
       GlassCard(
         modifier = Modifier.fillMaxWidth(),
         elevated = true,
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
           Text(
             text = "${course.code} • ${course.category}",
             style = MaterialTheme.typography.labelSmall,
-            color = CobaltPrimary,
+            color = tokens.primaryAccent,
             fontWeight = FontWeight.Bold,
           )
           Spacer(Modifier.height(4.dp))
@@ -1625,7 +1675,7 @@ private fun StudentCourseMaterialsContent(
     if (isLicenseBlocked) {
       item {
         Surface(
-          color = StatusExpiredBg,
+          color = tokens.dangerBg,
           shape = MaterialTheme.shapes.medium,
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1637,12 +1687,12 @@ private fun StudentCourseMaterialsContent(
             Icon(
               imageVector = Icons.Filled.WarningAmber,
               contentDescription = null,
-              tint = StatusExpiredCrimson,
+              tint = tokens.dangerText,
             )
             Text(
               text = "Your subscription license has expired or is inactive. Contact your institute administrator to extend your license and unlock course files.",
               style = MaterialTheme.typography.bodySmall,
-              color = StatusExpiredCrimson,
+              color = tokens.dangerText,
             )
           }
         }
@@ -1732,8 +1782,9 @@ private fun StudentCourseMaterialsContent(
 
 @Composable
 private fun StudentLicenseCard(student: StudentRecord) {
+  val tokens = LocalPortalGlassTokens.current
   val expired = student.isLicenseExpired()
-  val accent = if (expired) StatusExpiredCrimson else StatusActiveEmerald
+  val accent = if (expired) tokens.dangerText else tokens.successText
 
   GlassCard(
     modifier = Modifier.fillMaxWidth(),
@@ -1772,9 +1823,10 @@ private fun StudentLicenseCard(student: StudentRecord) {
 
 @Composable
 private fun PendingEnrollmentCard(email: String) {
+  val tokens = LocalPortalGlassTokens.current
   GlassCard(
     modifier = Modifier.fillMaxWidth(),
-    accentColor = StatusWarningAmber,
+    accentColor = tokens.warningText,
   ) {
     Column(
       modifier = Modifier.padding(16.dp),
@@ -1799,8 +1851,13 @@ private fun StudentProfileTab(
   profile: UserProfile,
   studentRecord: StudentRecord?,
   assignedCourseCount: Int,
+  appUpdateRelease: AppUpdateRelease? = null,
+  onInstallUpdate: (String) -> Unit = {},
   onSignOut: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
+  val hasUpdate = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -1811,7 +1868,7 @@ private fun StudentProfileTab(
       GlassCard(
         modifier = Modifier.fillMaxWidth(),
         elevated = true,
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
       ) {
         Column(
           modifier = Modifier
@@ -1872,6 +1929,51 @@ private fun StudentProfileTab(
               icon = Icons.Filled.CalendarMonth,
               label = "License Expiry Date",
               value = PortalFormatters.formatDate(studentRecord.licenseExpiryMillis),
+            )
+          }
+        }
+      }
+    }
+
+    item {
+      GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        accentColor = if (hasUpdate) tokens.successText else tokens.primaryAccent,
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          ProfileDetailRow(
+            icon = Icons.Filled.SystemUpdate,
+            label = "App Version",
+            value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+          )
+          if (hasUpdate && appUpdateRelease != null) {
+            Text(
+              text = "New version v${appUpdateRelease.versionName} launched by Admin: ${appUpdateRelease.releaseTitle}",
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.successText,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Button(
+              onClick = { onInstallUpdate(appUpdateRelease.downloadUrl) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .bounceClick()
+                .testTag("student_profile_install_update_button"),
+            ) {
+              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("Install v${appUpdateRelease.versionName}")
+            }
+          } else {
+            Text(
+              text = "You are running the latest version.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }

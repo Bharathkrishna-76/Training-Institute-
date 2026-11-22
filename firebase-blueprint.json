@@ -275,6 +275,37 @@
         "submittedAtMillis",
         "createdAt"
       ]
+    },
+    "AppUpdateRelease": {
+      "title": "AppUpdateRelease",
+      "description": "In-app update release configuration published by Super Admin so Staff and Students receive real-time update alerts.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer", "description": "Monotonic integer build version compared against BuildConfig.VERSION_CODE." },
+        "versionName": { "type": "string", "description": "Human-readable version label such as 2.0." },
+        "releaseTitle": { "type": "string", "description": "Headline title displayed in update alerts." },
+        "releaseNotes": { "type": "string", "description": "Changelog summary of new features and fixes." },
+        "downloadUrl": { "type": "string", "description": "Verified HTTPS URL to Play Store, Google Drive release, or institute portal." },
+        "mandatory": { "type": "boolean", "description": "Whether Staff and Students must install the update before continuing." },
+        "active": { "type": "boolean", "description": "Whether this release alert is currently active." },
+        "publishedByUid": { "type": "string", "description": "Firebase UID of the Super Admin who published the release." },
+        "publishedByName": { "type": "string", "description": "Display name of the Super Admin." },
+        "publishedAtMillis": { "type": "integer", "description": "Epoch timestamp in milliseconds when published." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "versionCode",
+        "versionName",
+        "releaseTitle",
+        "releaseNotes",
+        "downloadUrl",
+        "mandatory",
+        "active",
+        "publishedByUid",
+        "publishedByName",
+        "publishedAtMillis",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -313,6 +344,10 @@
     "/test_results/{resultId}": {
       "schema": { "$ref": "#/entities/TestResult" },
       "description": "Exam results writable by permitted students and readable ONLY by Super Admin and Staff."
+    },
+    "/app_updates/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppUpdateRelease" },
+      "description": "Real-time in-app version release config written by Super Admin and read by all signed-in users."
     }
   }
 }

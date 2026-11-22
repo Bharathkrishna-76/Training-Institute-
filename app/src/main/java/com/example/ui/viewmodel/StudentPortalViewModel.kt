@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.ExamAutoValidationReport
@@ -106,6 +107,22 @@ class StudentPortalViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = UiState.Loading,
+      )
+
+  val appUpdateState: StateFlow<AppUpdateRelease?> =
+    portalRepository.observeAppUpdateRelease()
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        Log.w(TAG, "Error observing app update release", firestoreError ?: error)
+        emit(null)
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
       )
 
   private val _selectedCourseId = MutableStateFlow<String?>(null)

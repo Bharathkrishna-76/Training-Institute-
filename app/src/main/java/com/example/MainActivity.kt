@@ -32,6 +32,7 @@ import com.example.data.repository.AuthRepository
 import com.example.data.repository.GoogleDriveRepository
 import com.example.data.repository.PortalRepository
 import com.example.ui.components.AuroraBackground
+import com.example.ui.components.AnimatedSplashScreen
 import com.example.ui.components.PortalWelcomeDialog
 import com.example.ui.screens.AdminPortalScreen
 import com.example.ui.screens.LoginScreen
@@ -135,11 +136,7 @@ private fun AppContent(
   ) { state ->
     when (state) {
       SessionUiState.Loading -> {
-        AuroraBackground {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-          }
-        }
+        AnimatedSplashScreen()
       }
       is SessionUiState.Unauthenticated -> {
         LoginScreen(

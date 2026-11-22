@@ -202,6 +202,21 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidAppUpdate(data) {
+      return data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 100000 &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.releaseTitle is string && data.releaseTitle.size() >= 2 && data.releaseTitle.size() <= 120 &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 2000 &&
+             data.downloadUrl is string && data.downloadUrl.size() >= 8 && data.downloadUrl.size() <= 2000 &&
+             data.downloadUrl.matches('^https://.*') &&
+             data.mandatory is bool &&
+             data.active is bool &&
+             data.publishedByUid is string && data.publishedByUid.size() >= 1 && data.publishedByUid.size() <= 128 &&
+             data.publishedByName is string && data.publishedByName.size() >= 1 && data.publishedByName.size() <= 100 &&
+             data.publishedAtMillis is int && data.publishedAtMillis >= 0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
 
 
     function isValidExamSettings(data) {
@@ -550,6 +565,44 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidId(resultId) && isSuperAdmin();
+    }
+
+    // 10. In-App Update Releases (Super Admin publishes; all authenticated Staff & Students receive real-time alerts)
+    match /app_updates/{releaseId} {
+      allow get: if isSignedIn() && isValidId(releaseId);
+      allow list: if isSignedIn();
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(releaseId) &&
+                       incoming().publishedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'versionCode', 'versionName', 'releaseTitle', 'releaseNotes',
+                         'downloadUrl', 'mandatory', 'active', 'publishedByUid',
+                         'publishedByName', 'publishedAtMillis', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'versionCode', 'versionName', 'releaseTitle', 'releaseNotes',
+                         'downloadUrl', 'mandatory', 'active', 'publishedByUid',
+                         'publishedByName', 'publishedAtMillis', 'updatedAt'
+                       ]) &&
+                       isValidAppUpdate(incoming());
+
+      allow update: if isSuperAdmin() &&
+                       isValidId(releaseId) &&
+                       incoming().publishedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'versionCode', 'versionName', 'releaseTitle', 'releaseNotes',
+                         'downloadUrl', 'mandatory', 'active', 'publishedByUid',
+                         'publishedByName', 'publishedAtMillis', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'versionCode', 'versionName', 'releaseTitle', 'releaseNotes',
+                         'downloadUrl', 'mandatory', 'active', 'publishedByUid',
+                         'publishedByName', 'publishedAtMillis', 'updatedAt'
+                       ]) &&
+                       isValidAppUpdate(incoming());
+
+      allow delete: if isValidId(releaseId) && isSuperAdmin();
     }
   }
 }

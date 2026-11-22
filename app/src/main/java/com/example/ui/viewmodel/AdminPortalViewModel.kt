@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.ActivityLog
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.MaterialFileType
@@ -130,6 +131,22 @@ class AdminPortalViewModel(
         initialValue = UiState.Loading,
       )
 
+  val appUpdateState: StateFlow<AppUpdateRelease?> =
+    portalRepository.observeAppUpdateRelease()
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        Log.w(TAG, "Error observing app update release", firestoreError ?: error)
+        emit(null)
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
+      )
+
   private val _selectedCourseId = MutableStateFlow<String?>(null)
   val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()
 
@@ -245,6 +262,60 @@ class AdminPortalViewModel(
       _actionState.value = result.fold(
         onSuccess = { AdminActionState.Feedback("Staff member removed.") },
         onFailure = { AdminActionState.Feedback(it.localizedMessage ?: "Failed to delete staff", isError = true) },
+      )
+    }
+  }
+
+  fun publishAppUpdate(
+    versionCode: Int,
+    versionName: String,
+    releaseTitle: String,
+    releaseNotes: String,
+    downloadUrl: String,
+    mandatory: Boolean,
+  ) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Publishing v$versionName update alert to Staff & Students...")
+      val result = portalRepository.publishAppUpdateRelease(
+        versionCode = versionCode,
+        versionName = versionName,
+        releaseTitle = releaseTitle,
+        releaseNotes = releaseNotes,
+        downloadUrl = downloadUrl,
+        mandatory = mandatory,
+        active = true,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = {
+          AdminActionState.Feedback("v$versionName launched! Staff & Students are notified in real time.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to publish app update", isError = true)
+        },
+      )
+    }
+  }
+
+  fun toggleAppUpdateActive(active: Boolean) {
+    if (!isSuperAdmin) return
+    val current = appUpdateState.value ?: return
+    viewModelScope.launch {
+      val result = portalRepository.setAppUpdateActive(
+        release = current,
+        active = active,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = {
+          AdminActionState.Feedback(
+            if (active) "Update alert v${current.versionName} resumed." else "Update alert paused."
+          )
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update release status", isError = true)
+        },
       )
     }
   }

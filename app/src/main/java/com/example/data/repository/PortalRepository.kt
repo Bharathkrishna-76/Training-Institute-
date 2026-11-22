@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.ActivityLog
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.ExamAutoValidationReport
@@ -1571,6 +1572,113 @@ class PortalRepository(
       )
     }
   }
+
+  // --- IN-APP UPDATE RELEASE MANAGEMENT ---
+
+  fun observeAppUpdateRelease(): Flow<AppUpdateRelease?> = flow {
+    val uid = requireUserId()
+    val docPath = "app_updates/latest"
+    emitAll(
+      db.collection("app_updates")
+        .document("latest")
+        .snapshots()
+        .map { snapshot ->
+          if (!snapshot.exists()) {
+            null
+          } else {
+            snapshot.toObject(
+              AppUpdateRelease::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+          }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.GET, docPath, uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun publishAppUpdateRelease(
+    versionCode: Int,
+    versionName: String,
+    releaseTitle: String,
+    releaseNotes: String,
+    downloadUrl: String,
+    mandatory: Boolean,
+    active: Boolean,
+    actorName: String,
+  ): Result<Unit> {
+    val cleanVersionName = versionName.trim()
+    val cleanTitle = releaseTitle.trim()
+    val cleanNotes = releaseNotes.trim()
+    val cleanUrl = downloadUrl.trim()
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+
+    if (versionCode !in 1..100000) {
+      return Result.failure(IllegalArgumentException("Version code must be between 1 and 100000."))
+    }
+    if (cleanVersionName.length !in 1..40) {
+      return Result.failure(IllegalArgumentException("Version name must be 1 to 40 characters."))
+    }
+    if (cleanTitle.length !in 2..120) {
+      return Result.failure(IllegalArgumentException("Release title must be 2 to 120 characters."))
+    }
+    if (cleanNotes.length > 2000) {
+      return Result.failure(IllegalArgumentException("Release notes must be 2000 characters or less."))
+    }
+    if (cleanUrl.length !in 8..2000 || !cleanUrl.startsWith("https://")) {
+      return Result.failure(IllegalArgumentException("Install URL must be a valid HTTPS link (https://...)."))
+    }
+
+    val docPath = "app_updates/latest"
+    return try {
+      val uid = requireUserId()
+      val payload = mapOf(
+        "versionCode" to versionCode,
+        "versionName" to cleanVersionName,
+        "releaseTitle" to cleanTitle,
+        "releaseNotes" to cleanNotes,
+        "downloadUrl" to cleanUrl,
+        "mandatory" to mandatory,
+        "active" to active,
+        "publishedByUid" to uid,
+        "publishedByName" to cleanActorName,
+        "publishedAtMillis" to System.currentTimeMillis(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      db.collection("app_updates").document("latest").set(payload).await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = cleanActorName,
+        studentId = "",
+        studentEmail = "",
+        action = "APP_UPDATE_PUBLISHED",
+        details = "Published v$cleanVersionName (Build $versionCode) • ${if (mandatory) "Mandatory" else "Optional"}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun setAppUpdateActive(
+    release: AppUpdateRelease,
+    active: Boolean,
+    actorName: String,
+  ): Result<Unit> = publishAppUpdateRelease(
+    versionCode = release.versionCode,
+    versionName = release.versionName,
+    releaseTitle = release.releaseTitle,
+    releaseNotes = release.releaseNotes,
+    downloadUrl = release.downloadUrl,
+    mandatory = release.mandatory,
+    active = active,
+    actorName = actorName,
+  )
 
   private fun logStreamError(
     error: Throwable,

@@ -83,6 +83,7 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   await assertFails(unauth.collection("activity_logs").get());
   await assertFails(unauth.collection("test_questions").get());
   await assertFails(unauth.collection("test_results").get());
+  await assertFails(unauth.collection("app_updates").doc("latest").get());
 });
 
 test("Email spoofing with unverified Super Admin email is rejected", async () => {
@@ -743,5 +744,83 @@ test("Student and Super Admin atomic batch test submissions (result doc + studen
     updatedAt: new Date(Date.now() - 1000),
   });
   await assertSucceeds(batchAdmin.commit());
+});
+
+test("Super Admin launches app updates with HTTPS URLs; Staff and Students can read but cannot write app_updates", async () => {
+  const admin = superAdminDb();
+  const staff = staffDb();
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  const past = new Date(Date.now() - 2000);
+
+  // Reject non-HTTPS downloadUrl
+  await assertFails(
+    admin.collection("app_updates").doc("latest").set({
+      versionCode: 2,
+      versionName: "2.0",
+      releaseTitle: "Bad URL Release",
+      releaseNotes: "Should fail",
+      downloadUrl: "http://insecure.example.com/app.apk",
+      mandatory: false,
+      active: true,
+      publishedByUid: SUPER_ADMIN_UID,
+      publishedByName: "Super Admin",
+      publishedAtMillis: Date.now() - 1000,
+      updatedAt: past,
+    })
+  );
+
+  // Super Admin publishes valid HTTPS update release
+  await assertSucceeds(
+    admin.collection("app_updates").doc("latest").set({
+      versionCode: 2,
+      versionName: "2.0",
+      releaseTitle: "Portal v2.0 Upgrade",
+      releaseNotes: "- Faster exam loading\n- New dock navigation",
+      downloadUrl: "https://play.google.com/store/apps/details?id=com.aistudio.learningportal.vxkmqr",
+      mandatory: false,
+      active: true,
+      publishedByUid: SUPER_ADMIN_UID,
+      publishedByName: "Super Admin",
+      publishedAtMillis: Date.now() - 1000,
+      updatedAt: past,
+    })
+  );
+
+  // Staff & Student can read the update notification
+  await assertSucceeds(staff.collection("app_updates").doc("latest").get());
+  await assertSucceeds(alice.collection("app_updates").doc("latest").get());
+
+  // Staff & Student CANNOT publish, modify, or delete updates
+  await assertFails(
+    staff.collection("app_updates").doc("latest").update({
+      active: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    alice.collection("app_updates").doc("latest").set({
+      versionCode: 99,
+      versionName: "99.0",
+      releaseTitle: "Spoofed",
+      releaseNotes: "Spoofed",
+      downloadUrl: "https://evil.example.com/fake",
+      mandatory: true,
+      active: true,
+      publishedByUid: ALICE_UID,
+      publishedByName: "Alice",
+      publishedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(alice.collection("app_updates").doc("latest").delete());
+
+  // Super Admin can pause / update the release
+  await assertSucceeds(
+    admin.collection("app_updates").doc("latest").update({
+      active: false,
+      publishedByUid: SUPER_ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });
 

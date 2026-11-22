@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -74,12 +75,7 @@ import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.repository.GoogleDriveRepository
 import com.example.ui.components.PortalFormatters
-import com.example.ui.theme.CobaltContainer
-import com.example.ui.theme.CobaltPrimary
-import com.example.ui.theme.StatusActiveBg
-import com.example.ui.theme.StatusActiveEmerald
-import com.example.ui.theme.StatusWarningAmber
-import com.example.ui.theme.StatusWarningBg
+import com.example.ui.theme.LocalPortalGlassTokens
 import java.util.Calendar
 
 internal fun addMonthsToMillis(baseMillis: Long, months: Int): Long {
@@ -869,8 +865,14 @@ fun AddTestQuestionDialog(
   ) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var selectedCourseId by remember(courses, initialCourse) {
     mutableStateOf(initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty())
+  }
+  LaunchedEffect(courses, initialCourse) {
+    if (selectedCourseId.isBlank() || courses.none { it.id == selectedCourseId }) {
+      selectedCourseId = initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty()
+    }
   }
   var shareInBothPracticeAndFinal by remember { mutableStateOf(true) }
   var selectedMode by remember { mutableStateOf(TestMode.PRACTICE) }
@@ -884,14 +886,30 @@ fun AddTestQuestionDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add MCQ Test Question") },
+    title = { Text("Add Manual MCQ Question") },
     text = {
       Column(
         modifier = Modifier
-          .heightIn(max = 500.dp)
+          .heightIn(max = 520.dp)
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        if (error != null) {
+          Surface(
+            color = tokens.dangerBg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = error!!,
+              color = tokens.dangerText,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
+
         if (courses.isEmpty()) {
           Text(
             text = "No courses available yet. Ask Super Admin to create a course first.",
@@ -915,7 +933,7 @@ fun AddTestQuestionDialog(
 
           // Main Toggle Switch: Use for both Practice Test & Final Exam without recreating separately
           Surface(
-            color = CobaltContainer.copy(alpha = 0.65f),
+            color = tokens.primaryAccentBg,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
@@ -931,7 +949,7 @@ fun AddTestQuestionDialog(
                   text = "Use in Both Practice & Final Exam",
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
-                  color = CobaltPrimary,
+                  color = tokens.primaryAccent,
                 )
                 Text(
                   text = "Main Switch ON = shares question across Practice & Final automatically (no duplicate needed).",
@@ -978,28 +996,36 @@ fun AddTestQuestionDialog(
             onValueChange = { optionA = it; error = null },
             label = { Text("Option A") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("mcq_option_a_input"),
           )
           OutlinedTextField(
             value = optionB,
             onValueChange = { optionB = it; error = null },
             label = { Text("Option B") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("mcq_option_b_input"),
           )
           OutlinedTextField(
             value = optionC,
             onValueChange = { optionC = it; error = null },
             label = { Text("Option C") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("mcq_option_c_input"),
           )
           OutlinedTextField(
             value = optionD,
             onValueChange = { optionD = it; error = null },
             label = { Text("Option D") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("mcq_option_d_input"),
           )
 
           Text("Correct Answer", style = MaterialTheme.typography.labelMedium)
@@ -1007,19 +1033,12 @@ fun AddTestQuestionDialog(
             listOf("A", "B", "C", "D").forEachIndexed { idx, label ->
               FilterChip(
                 selected = correctIndex == idx,
-                onClick = { correctIndex = idx },
+                onClick = { correctIndex = idx; error = null },
                 label = { Text("Option $label") },
+                modifier = Modifier.testTag("mcq_correct_chip_$idx"),
               )
             }
           }
-        }
-
-        if (error != null) {
-          Text(
-            text = error!!,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-          )
         }
       }
     },
@@ -1027,7 +1046,7 @@ fun AddTestQuestionDialog(
       Button(
         enabled = courses.isNotEmpty(),
         onClick = {
-          val chosenCourse = courses.firstOrNull { it.id == selectedCourseId }
+          val chosenCourse = courses.firstOrNull { it.id == selectedCourseId } ?: courses.firstOrNull()
           val opts = listOf(optionA.trim(), optionB.trim(), optionC.trim(), optionD.trim())
           val validationError = ExamValidationEngine.validateNewQuestion(questionText, opts, correctIndex)
           when {
@@ -1151,10 +1170,11 @@ fun SelectFinalExamQuestionsDialog(
             }
           }
 
+          val tokens = LocalPortalGlassTokens.current
           courseQuestions.forEach { q ->
             val checked = q.id in selectedFinalIds
             Surface(
-              color = if (checked) CobaltContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+              color = if (checked) tokens.primaryAccentBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier
                 .fillMaxWidth()
@@ -1187,20 +1207,20 @@ fun SelectFinalExamQuestionsDialog(
                   )
                   Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (q.isIncludedInPractice()) {
-                      Surface(color = StatusWarningBg, shape = RoundedCornerShape(4.dp)) {
+                      Surface(color = tokens.warningBg, shape = RoundedCornerShape(4.dp)) {
                         Text(
                           text = "Practice",
-                          color = StatusWarningAmber,
+                          color = tokens.warningText,
                           style = MaterialTheme.typography.labelSmall,
                           modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                       }
                     }
                     if (checked) {
-                      Surface(color = StatusActiveBg, shape = RoundedCornerShape(4.dp)) {
+                      Surface(color = tokens.successBg, shape = RoundedCornerShape(4.dp)) {
                         Text(
                           text = "Final Exam",
-                          color = StatusActiveEmerald,
+                          color = tokens.successText,
                           style = MaterialTheme.typography.labelSmall,
                           modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
@@ -1248,8 +1268,14 @@ fun BulkUploadMcqDialog(
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
+  val tokens = LocalPortalGlassTokens.current
   var selectedCourseId by remember(courses, initialCourse) {
     mutableStateOf(initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty())
+  }
+  LaunchedEffect(courses, initialCourse) {
+    if (selectedCourseId.isBlank() || courses.none { it.id == selectedCourseId }) {
+      selectedCourseId = initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty()
+    }
   }
   var dualModeEnabled by remember { mutableStateOf(true) }
   var singleModeTargetFinal by remember { mutableStateOf(false) }
@@ -1257,6 +1283,7 @@ fun BulkUploadMcqDialog(
   var inputTab by remember { mutableIntStateOf(0) }
   var rawText by remember { mutableStateOf("") }
   var pickedFileName by remember { mutableStateOf<String?>(null) }
+  var fileReadError by remember { mutableStateOf<String?>(null) }
   var showSampleGuide by remember { mutableStateOf(false) }
   var showErrorsList by remember { mutableStateOf(false) }
 
@@ -1265,16 +1292,22 @@ fun BulkUploadMcqDialog(
   ) { uri: Uri? ->
     if (uri != null) {
       try {
+        fileReadError = null
         val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
           val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
           if (nameIdx != -1 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
         } ?: "uploaded_questions.txt"
-        pickedFileName = fileName
         val content = context.contentResolver.openInputStream(uri)?.use { stream ->
           stream.bufferedReader(Charsets.UTF_8).readText()
-        }.orEmpty()
-        rawText = content
-      } catch (_: Exception) {
+        }.orEmpty().removePrefix("\uFEFF")
+        if (content.isBlank()) {
+          fileReadError = "Selected file '$fileName' is empty or could not be read as text."
+        } else {
+          pickedFileName = fileName
+          rawText = content
+        }
+      } catch (e: Exception) {
+        fileReadError = "Could not read file: ${e.localizedMessage ?: "Unsupported file type. Use CSV, TXT, or JSON."}"
       }
     }
   }
@@ -1335,7 +1368,7 @@ fun BulkUploadMcqDialog(
 
         // 2. Main Exam Inclusion Toggle Switch
         Surface(
-          color = CobaltContainer.copy(alpha = 0.45f),
+          color = tokens.primaryAccentBg,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1422,7 +1455,7 @@ fun BulkUploadMcqDialog(
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
               onClick = {
-                filePickerLauncher.launch(arrayOf("text/*", "application/json", "*/*"))
+                filePickerLauncher.launch(arrayOf("text/*", "text/csv", "application/json", "*/*"))
               },
               modifier = Modifier
                 .fillMaxWidth()
@@ -1433,9 +1466,25 @@ fun BulkUploadMcqDialog(
               Text(if (pickedFileName != null) "Choose Different File" else "Choose File (CSV, TXT, JSON)")
             }
 
+            if (fileReadError != null) {
+              Surface(
+                color = tokens.dangerBg,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = fileReadError!!,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.dangerText,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(10.dp),
+                )
+              }
+            }
+
             if (pickedFileName != null) {
               Surface(
-                color = StatusActiveBg,
+                color = tokens.successBg,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -1444,12 +1493,13 @@ fun BulkUploadMcqDialog(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusActiveEmerald)
+                  Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = tokens.successText)
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = pickedFileName.orEmpty(),
                       style = MaterialTheme.typography.bodySmall,
                       fontWeight = FontWeight.Bold,
+                      color = tokens.successText,
                     )
                     Text(
                       text = "${rawText.length} characters loaded",
@@ -1459,6 +1509,7 @@ fun BulkUploadMcqDialog(
                   }
                   TextButton(onClick = {
                     pickedFileName = null
+                    fileReadError = null
                     rawText = ""
                   }) {
                     Text("Clear")
@@ -1555,7 +1606,7 @@ fun BulkUploadMcqDialog(
         if (parseResult != null) {
           if (validQuestions.isNotEmpty()) {
             Surface(
-              color = StatusActiveBg,
+              color = tokens.successBg,
               shape = RoundedCornerShape(8.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1564,13 +1615,13 @@ fun BulkUploadMcqDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusActiveEmerald)
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = tokens.successText)
                 Column {
                   Text(
                     text = "${validQuestions.size} Questions Auto-Detected (${parseResult.formatDetected})",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    color = StatusActiveEmerald,
+                    color = tokens.successText,
                   )
                   Text(
                     text = "Ready to import into ${chosenCourse?.code ?: "course"}",
@@ -1584,7 +1635,7 @@ fun BulkUploadMcqDialog(
 
           if (skippedErrors.isNotEmpty()) {
             Surface(
-              color = StatusWarningBg,
+              color = tokens.warningBg,
               shape = RoundedCornerShape(8.dp),
               modifier = Modifier
                 .fillMaxWidth()
@@ -1592,11 +1643,11 @@ fun BulkUploadMcqDialog(
             ) {
               Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Icon(Icons.Filled.Warning, contentDescription = null, tint = StatusWarningAmber, modifier = Modifier.size(16.dp))
+                  Icon(Icons.Filled.Warning, contentDescription = null, tint = tokens.warningText, modifier = Modifier.size(16.dp))
                   Text(
                     text = "${skippedErrors.size} item(s) skipped/unrecognized (tap to ${if (showErrorsList) "collapse" else "view"})",
                     style = MaterialTheme.typography.labelMedium,
-                    color = StatusWarningAmber,
+                    color = tokens.warningText,
                     fontWeight = FontWeight.Bold,
                   )
                 }
@@ -1622,7 +1673,7 @@ fun BulkUploadMcqDialog(
             )
             validQuestions.take(5).forEachIndexed { idx, q ->
               Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -1642,14 +1693,14 @@ fun BulkUploadMcqDialog(
                       Text(
                         text = "${optLabels.getOrElse(optIdx) { "${optIdx + 1}" }}) $optText",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isCorrect) StatusActiveEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isCorrect) tokens.successText else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal,
                       )
                       if (isCorrect) {
-                        Surface(color = StatusActiveBg, shape = RoundedCornerShape(4.dp)) {
+                        Surface(color = tokens.successBg, shape = RoundedCornerShape(4.dp)) {
                           Text(
                             text = "Correct Answer",
-                            color = StatusActiveEmerald,
+                            color = tokens.successText,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                           )

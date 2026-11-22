@@ -46,7 +46,7 @@ import com.example.ui.components.AuroraBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.bounceClick
-import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.LocalPortalGlassTokens
 
 @Composable
 fun LoginScreen(
@@ -79,10 +79,11 @@ fun LoginScreen(
         )
       }
 
+      val tokens = LocalPortalGlassTokens.current
       GlassCard(
         shape = RoundedCornerShape(28.dp),
         elevated = true,
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
         modifier = Modifier
           .widthIn(max = 460.dp)
           .fillMaxWidth()

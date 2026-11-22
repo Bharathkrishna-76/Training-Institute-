@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.ActivityLog
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.ExamAutoValidationReport
@@ -34,15 +35,20 @@ import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.repository.GoogleDriveRepository
 import com.example.ui.components.AnimatedExamTimer
+import com.example.ui.components.AppUpdateNotificationBanner
+import com.example.ui.components.AppUpdatePromptDialog
+import com.example.ui.components.LaunchAppUpdateDialog
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
 import com.example.ui.components.PortalWelcomeDialog
 import com.example.ui.components.isAndroidEmulator
 import com.example.ui.screens.AddStaffDialog
 import com.example.ui.screens.AddTestQuestionDialog
+import com.example.ui.screens.AdminActivityLogsTab
 import com.example.ui.screens.AdminAnalyticsAndResultsTab
 import com.example.ui.screens.AdminCoursesTab
 import com.example.ui.screens.AdminExamsAndStaffTab
+import com.example.ui.screens.AdminGoogleSheetTab
 import com.example.ui.screens.ConductReexaminationDialog
 import com.example.ui.screens.ConfigureStudentTestsDialog
 import com.example.ui.screens.CreateCourseDialog
@@ -318,24 +324,134 @@ class PortalScreensRobolectricTest {
               )
             )
           ),
-          syncedSheetUrl = "https://docs.google.com/spreadsheets/d/abc/edit",
-          syncedSheetAtMillis = System.currentTimeMillis(),
-          onSyncGoogleSheet = {},
-          onExportCsvSheet = { csvClicked = true },
-          onOpenGoogleSheet = {},
           onGrantReexamForStudent = { reexamStudentClicked = it },
         )
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("sync_google_sheet_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("export_csv_sheet_button").performClick()
-    assertTrue(csvClicked)
-    composeTestRule.onNodeWithTag("open_google_sheet_button").assertIsDisplayed()
+    // Activity logs must NOT be directly shown on the Admin Home screen
+    assertEquals(
+      0,
+      composeTestRule.onAllNodesWithText("Recent Portal & Student Activity Logs", substring = true)
+        .fetchSemanticsNodes().size,
+    )
     composeTestRule.onNodeWithTag("admin_analytics_lazy_list")
       .performScrollToNode(hasTestTag("grant_reexam_result_r1"))
     composeTestRule.onNodeWithTag("grant_reexam_result_r1").performClick()
     assertEquals("s1", reexamStudentClicked?.id)
+  }
+
+  @Test
+  fun `admin activity logs tab renders dedicated log records with search and category filters`() {
+    val logs = listOf(
+      ActivityLog(
+        id = "l1",
+        actorName = "Priya Sharma",
+        actorRole = "STUDENT",
+        actorEmail = "priya@gmail.com",
+        action = "SUBMIT_TEST",
+        details = "Submitted Final Completion Exam",
+      ),
+      ActivityLog(
+        id = "l2",
+        actorName = "Super Admin",
+        actorRole = "SUPER_ADMIN",
+        actorEmail = "admin@gmail.com",
+        action = "LAUNCH_APP_UPDATE",
+        details = "Published v2.0 update",
+      ),
+    )
+    composeTestRule.setContent {
+      LearningPortalTheme(darkTheme = true) {
+        AdminActivityLogsTab(activityLogsState = UiState.Success(logs))
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_activity_logs_lazy_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("activity_logs_search_input").assertIsDisplayed()
+    composeTestRule.onNodeWithText("SUBMIT_TEST").assertIsDisplayed()
+    composeTestRule.onNodeWithText("LAUNCH_APP_UPDATE").assertIsDisplayed()
+  }
+
+  @Test
+  fun `admin sync and updates tab renders in-app update launcher and google sheet sync controls`() {
+    var csvClicked = false
+    var launchUpdateClicked = false
+    val release = AppUpdateRelease(
+      versionCode = 2,
+      versionName = "2.0",
+      releaseTitle = "Portal v2.0 Upgrade",
+      releaseNotes = "Faster exams and floating dock",
+      downloadUrl = "https://play.google.com/store/apps/details?id=com.aistudio.learningportal.vxkmqr",
+      mandatory = false,
+      active = true,
+      publishedByUid = "admin_1",
+      publishedByName = "Super Admin",
+      publishedAtMillis = System.currentTimeMillis(),
+    )
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AdminGoogleSheetTab(
+          isSuperAdmin = true,
+          syncedSheetUrl = "https://docs.google.com/spreadsheets/d/abc/edit",
+          syncedSheetAtMillis = System.currentTimeMillis(),
+          onSyncGoogleSheet = {},
+          onExportCsvSheet = { csvClicked = true },
+          onOpenGoogleSheet = {},
+          appUpdateRelease = release,
+          currentVersionCode = 1,
+          currentVersionName = "1.0",
+          onLaunchAppUpdateClick = { launchUpdateClicked = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("launch_app_update_button").performClick()
+    assertTrue(launchUpdateClicked)
+
+    composeTestRule.onNodeWithTag("admin_googlesheet_lazy_list")
+      .performScrollToNode(hasTestTag("export_csv_sheet_button"))
+    composeTestRule.onNodeWithTag("sync_google_sheet_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("export_csv_sheet_button").performClick()
+    assertTrue(csvClicked)
+    composeTestRule.onNodeWithTag("open_google_sheet_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `in-app update notification banner and dialog notify staff and students and trigger install`() {
+    var installClicked = false
+    var detailsClicked = false
+    val release = AppUpdateRelease(
+      versionCode = 3,
+      versionName = "3.0",
+      releaseTitle = "Major Exam Release",
+      releaseNotes = "New bulk MCQ upload & dark theme polish",
+      downloadUrl = "https://play.google.com/store/apps/details?id=com.aistudio.learningportal.vxkmqr",
+      mandatory = false,
+      active = true,
+      publishedByUid = "admin_1",
+      publishedByName = "Super Admin",
+    )
+    assertTrue(release.isUpdateAvailable(currentVersionCode = 1))
+    assertFalse(release.isUpdateAvailable(currentVersionCode = 3))
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AppUpdateNotificationBanner(
+          release = release,
+          currentVersionName = "1.0",
+          onInstallClick = { installClicked = true },
+          onDetailsClick = { detailsClicked = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_update_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("banner_install_update_button").performClick()
+    assertTrue(installClicked)
+    composeTestRule.onNodeWithTag("banner_update_details_button").performClick()
+    assertTrue(detailsClicked)
   }
 
   @Test
@@ -365,11 +481,13 @@ class PortalScreensRobolectricTest {
       correctOptionIndex = 0,
       createdByName = "Admin B",
     )
+    var addManualClicked = false
+    var bulkUploadClicked = false
     var selectFinalClicked = false
     var toggledFinalForQ1: Boolean? = null
 
     composeTestRule.setContent {
-      LearningPortalTheme {
+      LearningPortalTheme(darkTheme = true) {
         AdminExamsAndStaffTab(
           isSuperAdmin = true,
           courses = listOf(c1),
@@ -380,7 +498,8 @@ class PortalScreensRobolectricTest {
           onAddStaffClick = {},
           onToggleStaffActive = { _, _ -> },
           onDeleteStaff = {},
-          onAddQuestionClick = {},
+          onAddQuestionClick = { addManualClicked = true },
+          onBulkUploadQuestionsClick = { bulkUploadClicked = true },
           onDeleteQuestion = {},
           onSelectFinalQuestionsClick = { selectFinalClicked = true },
           onToggleQuestionFinal = { q, incFinal ->
@@ -390,6 +509,16 @@ class PortalScreensRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_exams_lazy_list")
+      .performScrollToNode(hasTestTag("add_question_button"))
+    composeTestRule.onNodeWithTag("add_question_button").performClick()
+    assertTrue(addManualClicked)
+
+    composeTestRule.onNodeWithTag("admin_exams_lazy_list")
+      .performScrollToNode(hasTestTag("bulk_upload_mcq_button"))
+    composeTestRule.onNodeWithTag("bulk_upload_mcq_button").performClick()
+    assertTrue(bulkUploadClicked)
+
     composeTestRule.onNodeWithTag("admin_exams_lazy_list")
       .performScrollToNode(hasTestTag("select_final_questions_button"))
     composeTestRule.onNodeWithTag("select_final_questions_button").performClick()

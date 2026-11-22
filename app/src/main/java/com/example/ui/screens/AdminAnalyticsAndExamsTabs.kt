@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.History
@@ -32,16 +33,20 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -50,8 +55,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,7 +75,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.ActivityLog
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.StaffMember
 import com.example.data.model.StudentRecord
@@ -81,14 +90,7 @@ import com.example.ui.components.InitialsMonogram
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
-import com.example.ui.theme.CobaltContainer
-import com.example.ui.theme.CobaltPrimary
-import com.example.ui.theme.StatusActiveBg
-import com.example.ui.theme.StatusActiveEmerald
-import com.example.ui.theme.StatusExpiredBg
-import com.example.ui.theme.StatusExpiredCrimson
-import com.example.ui.theme.StatusWarningAmber
-import com.example.ui.theme.StatusWarningBg
+import com.example.ui.theme.LocalPortalGlassTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -98,14 +100,10 @@ fun AdminAnalyticsAndResultsTab(
   students: List<StudentRecord>,
   courses: List<Course>,
   testResultsState: UiState<List<TestResult>>,
-  activityLogsState: UiState<List<ActivityLog>>,
-  syncedSheetUrl: String?,
-  syncedSheetAtMillis: Long?,
-  onSyncGoogleSheet: () -> Unit,
-  onExportCsvSheet: () -> Unit,
-  onOpenGoogleSheet: (String) -> Unit,
+  activityLogsState: UiState<List<ActivityLog>> = UiState.Success(emptyList()),
   onGrantReexamForStudent: (StudentRecord) -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val now = System.currentTimeMillis()
   val activeStudentsCount = students.count { it.active && !it.isLicenseExpired(now) }
   val expiredOrInactiveCount = students.count { !it.active || it.isLicenseExpired(now) }
@@ -183,77 +181,10 @@ fun AdminAnalyticsAndResultsTab(
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Restricted to Super Admin & Staff. Track performance across Practice, Final & Reexamination, grant reexams for low scores, and maintain your free Google Sheet.",
+          text = "Restricted to Super Admin & Staff. Track performance across Practice, Final & Reexamination, and grant reexams for low scores.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-      }
-    }
-
-    // Free Google Sheet Maintenance Card
-    item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentColor = StatusActiveEmerald,
-      ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(Icons.Filled.TableChart, contentDescription = null, tint = StatusActiveEmerald)
-            Text(
-              text = "Google Sheet Maintenance (Drive Sync)",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-          Text(
-            text = syncedSheetAtMillis?.let {
-              "Last synced: ${PortalFormatters.formatDate(it)} • ${students.size} students & ${results.size} exam results"
-            } ?: "Create or update your live Google Sheet with Student Roster, Exam Access & Auto-Validated Results (free via Google Drive).",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Button(
-              onClick = onSyncGoogleSheet,
-              modifier = Modifier
-                .bounceClick()
-                .testTag("sync_google_sheet_button"),
-            ) {
-              Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Sync Google Sheet")
-            }
-            OutlinedButton(
-              onClick = onExportCsvSheet,
-              modifier = Modifier
-                .bounceClick()
-                .testTag("export_csv_sheet_button"),
-            ) {
-              Text("Export CSV")
-            }
-            if (!syncedSheetUrl.isNullOrBlank()) {
-              OutlinedButton(
-                onClick = { onOpenGoogleSheet(syncedSheetUrl) },
-                modifier = Modifier
-                  .bounceClick()
-                  .testTag("open_google_sheet_button"),
-              ) {
-                Text("Open Sheet")
-              }
-            }
-          }
-        }
       }
     }
 
@@ -270,14 +201,14 @@ fun AdminAnalyticsAndResultsTab(
             title = "Total Students",
             value = students.size.toString(),
             icon = Icons.Filled.School,
-            accentColor = CobaltPrimary,
+            accentColor = tokens.primaryAccent,
             modifier = Modifier.weight(1f),
           )
           AnalyticsStatCard(
             title = "Active Licenses",
             value = activeStudentsCount.toString(),
             icon = Icons.Filled.CheckCircle,
-            accentColor = StatusActiveEmerald,
+            accentColor = tokens.successText,
             modifier = Modifier.weight(1f),
           )
         }
@@ -289,14 +220,14 @@ fun AdminAnalyticsAndResultsTab(
             title = "Expired / Inactive",
             value = expiredOrInactiveCount.toString(),
             icon = Icons.Filled.WarningAmber,
-            accentColor = StatusExpiredCrimson,
+            accentColor = tokens.dangerText,
             modifier = Modifier.weight(1f),
           )
           AnalyticsStatCard(
             title = "Attempts • Avg Score",
             value = "${results.size} • ${avgScore}%",
             icon = Icons.Filled.Assessment,
-            accentColor = StatusWarningAmber,
+            accentColor = tokens.warningText,
             modifier = Modifier.weight(1f),
           )
         }
@@ -307,7 +238,7 @@ fun AdminAnalyticsAndResultsTab(
     item {
       GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        accentColor = CobaltPrimary,
+        accentColor = tokens.primaryAccent,
       ) {
         Column(
           modifier = Modifier
@@ -324,7 +255,7 @@ fun AdminAnalyticsAndResultsTab(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(Icons.Filled.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Icon(Icons.Filled.Assessment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
               Text(
                 text = "Test Performance Summary",
                 style = MaterialTheme.typography.titleMedium,
@@ -474,60 +405,6 @@ fun AdminAnalyticsAndResultsTab(
         }
       }
     }
-
-    item {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Filled.History,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-          text = "Recent Portal & Student Activity Logs",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-    }
-
-    when (activityLogsState) {
-      UiState.Loading -> {
-        item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(24.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
-        }
-      }
-      is UiState.Error -> {
-        item { ErrorBannerCard(activityLogsState.message) }
-      }
-      is UiState.Success -> {
-        val logs = activityLogsState.data
-        if (logs.isEmpty()) {
-          item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-              Text(
-                text = "No activity recorded yet.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(16.dp),
-              )
-            }
-          }
-        } else {
-          items(logs, key = { it.id }) { log ->
-            ActivityLogCard(log = log)
-          }
-        }
-      }
-    }
   }
 }
 
@@ -568,8 +445,9 @@ private fun TestResultCard(
   matchedStudent: StudentRecord?,
   onGrantReexam: (() -> Unit)?,
 ) {
-  val statusBg = if (result.passed) StatusActiveBg else StatusExpiredBg
-  val statusFg = if (result.passed) StatusActiveEmerald else StatusExpiredCrimson
+  val tokens = LocalPortalGlassTokens.current
+  val statusBg = if (result.passed) tokens.successBg else tokens.dangerBg
+  val statusFg = if (result.passed) tokens.successText else tokens.dangerText
   val minutes = result.durationSeconds / 60L
   val secs = result.durationSeconds % 60L
   val durationText = if (minutes > 0L) "${minutes}m ${secs}s" else "${secs}s"
@@ -636,7 +514,7 @@ private fun TestResultCard(
         }
         if (result.autoValidated) {
           Surface(
-            color = CobaltContainer,
+            color = tokens.primaryAccentBg,
             shape = RoundedCornerShape(6.dp),
           ) {
             Row(
@@ -647,13 +525,13 @@ private fun TestResultCard(
               Icon(
                 imageVector = Icons.Filled.Verified,
                 contentDescription = null,
-                tint = CobaltPrimary,
+                tint = tokens.primaryAccent,
                 modifier = Modifier.size(13.dp),
               )
               Text(
                 text = "Auto-Validated",
                 style = MaterialTheme.typography.labelSmall,
-                color = CobaltPrimary,
+                color = tokens.primaryAccent,
                 fontWeight = FontWeight.SemiBold,
               )
             }
@@ -661,7 +539,7 @@ private fun TestResultCard(
         }
         if (result.timedOut) {
           Surface(
-            color = StatusWarningBg,
+            color = tokens.warningBg,
             shape = RoundedCornerShape(6.dp),
           ) {
             Row(
@@ -672,13 +550,13 @@ private fun TestResultCard(
               Icon(
                 imageVector = Icons.Filled.Schedule,
                 contentDescription = null,
-                tint = StatusWarningAmber,
+                tint = tokens.warningText,
                 modifier = Modifier.size(13.dp),
               )
               Text(
                 text = "Timed Out",
                 style = MaterialTheme.typography.labelSmall,
-                color = StatusWarningAmber,
+                color = tokens.warningText,
                 fontWeight = FontWeight.SemiBold,
               )
             }
@@ -703,12 +581,12 @@ private fun TestResultCard(
       if (!result.passed && matchedStudent != null && matchedStudent.active) {
         if (matchedStudent.reexamEnabled) {
           Surface(
-            color = StatusActiveBg,
+            color = tokens.successBg,
             shape = RoundedCornerShape(8.dp),
           ) {
             Text(
               text = "Reexamination Enabled for ${matchedStudent.fullName}",
-              color = StatusActiveEmerald,
+              color = tokens.successText,
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.SemiBold,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -755,12 +633,12 @@ private fun TestResultCard(
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             reviews.forEachIndexed { idx, review ->
               val (bg, fg, icon) = when (review.status) {
-                "OK" -> Triple(StatusActiveBg, StatusActiveEmerald, Icons.Filled.CheckCircle)
-                "WRONG" -> Triple(StatusExpiredBg, StatusExpiredCrimson, Icons.Filled.Cancel)
-                else -> Triple(StatusWarningBg, StatusWarningAmber, Icons.Filled.WarningAmber)
+                "OK" -> Triple(tokens.successBg, tokens.successText, Icons.Filled.CheckCircle)
+                "WRONG" -> Triple(tokens.dangerBg, tokens.dangerText, Icons.Filled.Cancel)
+                else -> Triple(tokens.warningBg, tokens.warningText, Icons.Filled.WarningAmber)
               }
               Surface(
-                color = bg.copy(alpha = 0.7f),
+                color = bg,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -896,6 +774,230 @@ private fun ActivityLogCard(log: ActivityLog) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+fun AdminActivityLogsTab(
+  activityLogsState: UiState<List<ActivityLog>>,
+) {
+  val tokens = LocalPortalGlassTokens.current
+  var logSearch by remember { mutableStateOf("") }
+  var selectedCategory by remember { mutableIntStateOf(0) } // 0=All, 1=Exams & MCQs, 2=Students, 3=Courses, 4=Sync & Updates
+
+  val allLogs = (activityLogsState as? UiState.Success)?.data.orEmpty()
+  val filteredLogs = remember(allLogs, logSearch, selectedCategory) {
+    val q = logSearch.trim().lowercase()
+    allLogs.filter { log ->
+      val actionUpper = log.action.uppercase()
+      val catMatch = when (selectedCategory) {
+        1 -> actionUpper.contains("TEST") || actionUpper.contains("MCQ") || actionUpper.contains("QUESTION") || actionUpper.contains("EXAM")
+        2 -> actionUpper.contains("STUDENT") || actionUpper.contains("LICENSE")
+        3 -> actionUpper.contains("COURSE") || actionUpper.contains("MATERIAL")
+        4 -> actionUpper.contains("UPDATE") || actionUpper.contains("SHEET") || actionUpper.contains("SYNC") || actionUpper.contains("STAFF")
+        else -> true
+      }
+      val queryMatch = q.isBlank() ||
+        log.action.lowercase().contains(q) ||
+        log.details.lowercase().contains(q) ||
+        log.actorName.lowercase().contains(q) ||
+        log.actorEmail.lowercase().contains(q)
+      catMatch && queryMatch
+    }
+  }
+
+  LazyColumn(
+    modifier = Modifier
+      .fillMaxSize()
+      .testTag("admin_activity_logs_lazy_list"),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.History,
+              contentDescription = null,
+              tint = tokens.primaryAccent,
+            )
+            Text(
+              text = "Main Activity Log Records",
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          Surface(
+            color = tokens.primaryAccentBg,
+            shape = RoundedCornerShape(50),
+          ) {
+            Text(
+              text = "${filteredLogs.size} logs",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = tokens.primaryAccent,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+          }
+        }
+        Text(
+          text = "Complete audit trail of portal actions, MCQ uploads, exam submissions, student updates, and app launches.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+          value = logSearch,
+          onValueChange = { logSearch = it },
+          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+          label = { Text("Search logs by user, action, or details") },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("activity_logs_search_input"),
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          listOf("All", "Exams & MCQs", "Students", "Courses", "Sync & Updates").forEachIndexed { idx, label ->
+            FilterChip(
+              selected = selectedCategory == idx,
+              onClick = { selectedCategory = idx },
+              label = { Text(label) },
+              modifier = Modifier.testTag("log_filter_chip_$idx"),
+            )
+          }
+        }
+      }
+    }
+
+    when (activityLogsState) {
+      UiState.Loading -> {
+        item {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(24.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator()
+          }
+        }
+      }
+      is UiState.Error -> {
+        item { ErrorBannerCard(activityLogsState.message) }
+      }
+      is UiState.Success -> {
+        if (filteredLogs.isEmpty()) {
+          item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+              Text(
+                text = if (allLogs.isEmpty()) {
+                  "No activity recorded yet."
+                } else {
+                  "No activity logs matching your current filter."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+              )
+            }
+          }
+        } else {
+          items(filteredLogs, key = { it.id }) { log ->
+            ActivityLogCard(log = log)
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminLogsAndSyncHubTab(
+  isSuperAdmin: Boolean,
+  activityLogsState: UiState<List<ActivityLog>>,
+  syncedSheetUrl: String?,
+  syncedSheetAtMillis: Long?,
+  onSyncGoogleSheet: () -> Unit,
+  onExportCsvSheet: () -> Unit,
+  onOpenGoogleSheet: (String) -> Unit,
+  appUpdateRelease: AppUpdateRelease? = null,
+  currentVersionCode: Int = BuildConfig.VERSION_CODE,
+  currentVersionName: String = BuildConfig.VERSION_NAME,
+  onLaunchAppUpdateClick: () -> Unit = {},
+  onToggleAppUpdateActive: (Boolean) -> Unit = {},
+  onInstallAppUpdate: (String) -> Unit = {},
+  initialSubTab: Int = 0,
+) {
+  var selectedSubTab by remember { mutableIntStateOf(initialSubTab) }
+  val tokens = LocalPortalGlassTokens.current
+
+  Column(modifier = Modifier.fillMaxSize()) {
+    Surface(
+      color = tokens.glassSurfaceElevated,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      SecondaryTabRow(
+        selectedTabIndex = selectedSubTab,
+        containerColor = Color.Transparent,
+        contentColor = tokens.primaryAccent,
+      ) {
+        Tab(
+          selected = selectedSubTab == 0,
+          onClick = { selectedSubTab = 0 },
+          selectedContentColor = tokens.primaryAccent,
+          unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = { Text("Activity Logs", fontWeight = FontWeight.SemiBold) },
+          icon = { Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          modifier = Modifier.testTag("admin_subtab_activity_logs"),
+        )
+        Tab(
+          selected = selectedSubTab == 1,
+          onClick = { selectedSubTab = 1 },
+          selectedContentColor = tokens.primaryAccent,
+          unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = { Text("Sheet & Updates", fontWeight = FontWeight.SemiBold) },
+          icon = { Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          modifier = Modifier.testTag("admin_subtab_sheet_updates"),
+        )
+      }
+    }
+
+    if (selectedSubTab == 0) {
+      AdminActivityLogsTab(activityLogsState = activityLogsState)
+    } else {
+      AdminGoogleSheetTab(
+        isSuperAdmin = isSuperAdmin,
+        syncedSheetUrl = syncedSheetUrl,
+        syncedSheetAtMillis = syncedSheetAtMillis,
+        onSyncGoogleSheet = onSyncGoogleSheet,
+        onExportCsvSheet = onExportCsvSheet,
+        onOpenGoogleSheet = onOpenGoogleSheet,
+        appUpdateRelease = appUpdateRelease,
+        currentVersionCode = currentVersionCode,
+        currentVersionName = currentVersionName,
+        onLaunchAppUpdateClick = onLaunchAppUpdateClick,
+        onToggleAppUpdateActive = onToggleAppUpdateActive,
+        onInstallAppUpdate = onInstallAppUpdate,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun AdminExamsAndStaffTab(
   isSuperAdmin: Boolean,
   courses: List<Course>,
@@ -910,6 +1012,7 @@ fun AdminExamsAndStaffTab(
   onToggleQuestionFinal: (TestQuestion, Boolean) -> Unit = { _, _ -> },
   onBulkUploadQuestionsClick: () -> Unit = {},
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var selectedCourseFilter by remember { mutableStateOf("ALL") }
   var selectedModeFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Practice, 2=Final, 3=Reexam
   var questionSearch by remember { mutableStateOf("") }
@@ -984,7 +1087,7 @@ fun AdminExamsAndStaffTab(
             items(staffList, key = { "staff_${it.id}" }) { member ->
               GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                accentColor = if (member.active) StatusActiveEmerald else StatusExpiredCrimson,
+                accentColor = if (member.active) tokens.successText else tokens.dangerText,
               ) {
                 Row(
                   modifier = Modifier
@@ -1049,6 +1152,21 @@ fun AdminExamsAndStaffTab(
             )
           }
         }
+        if (courses.isEmpty()) {
+          Surface(
+            color = tokens.warningBg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "Create at least one course in the Courses tab first to add or bulk upload MCQs.",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              color = tokens.warningText,
+              modifier = Modifier.padding(12.dp),
+            )
+          }
+        }
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1062,7 +1180,7 @@ fun AdminExamsAndStaffTab(
           ) {
             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Add Question")
+            Text("Add Manual MCQ")
           }
           FilledTonalButton(
             onClick = onBulkUploadQuestionsClick,
@@ -1203,6 +1321,7 @@ private fun TestQuestionAdminCard(
   onToggleFinal: (Boolean) -> Unit,
   onDelete: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val inPractice = question.isIncludedInPractice()
   val inFinal = question.isIncludedInFinal()
   val optionLabels = listOf("A", "B", "C", "D")
@@ -1211,7 +1330,7 @@ private fun TestQuestionAdminCard(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("question_card_${question.id}"),
-    accentColor = if (inFinal) CobaltPrimary else StatusWarningAmber,
+    accentColor = if (inFinal) tokens.primaryAccent else tokens.warningText,
   ) {
     Column(
       modifier = Modifier
@@ -1230,10 +1349,10 @@ private fun TestQuestionAdminCard(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           if (inPractice) {
-            Surface(color = StatusWarningBg, shape = RoundedCornerShape(6.dp)) {
+            Surface(color = tokens.warningBg, shape = RoundedCornerShape(6.dp)) {
               Text(
                 text = "Practice",
-                color = StatusWarningAmber,
+                color = tokens.warningText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1241,10 +1360,10 @@ private fun TestQuestionAdminCard(
             }
           }
           if (inFinal) {
-            Surface(color = CobaltContainer, shape = RoundedCornerShape(6.dp)) {
+            Surface(color = tokens.primaryAccentBg, shape = RoundedCornerShape(6.dp)) {
               Text(
                 text = "Final Exam",
-                color = CobaltPrimary,
+                color = tokens.primaryAccent,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1252,10 +1371,10 @@ private fun TestQuestionAdminCard(
             }
           }
           if (question.parsedMode == TestMode.REEXAM) {
-            Surface(color = StatusExpiredBg, shape = RoundedCornerShape(6.dp)) {
+            Surface(color = tokens.dangerBg, shape = RoundedCornerShape(6.dp)) {
               Text(
                 text = "Reexam",
-                color = StatusExpiredCrimson,
+                color = tokens.dangerText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1296,7 +1415,7 @@ private fun TestQuestionAdminCard(
         question.options.forEachIndexed { idx, opt ->
           val isCorrect = idx == question.correctOptionIndex
           Surface(
-            color = if (isCorrect) StatusActiveBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            color = if (isCorrect) tokens.successBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
@@ -1304,7 +1423,7 @@ private fun TestQuestionAdminCard(
               text = "${optionLabels.getOrElse(idx) { "${idx + 1}" }}. $opt" + if (isCorrect) "  ✓ Correct" else "",
               style = MaterialTheme.typography.bodySmall,
               fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal,
-              color = if (isCorrect) StatusActiveEmerald else MaterialTheme.colorScheme.onSurface,
+              color = if (isCorrect) tokens.successText else MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             )
           }
@@ -1330,7 +1449,7 @@ private fun TestQuestionAdminCard(
             text = "Include in Final",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = CobaltPrimary,
+            color = tokens.primaryAccent,
           )
           Switch(
             checked = inFinal,
@@ -1342,3 +1461,350 @@ private fun TestQuestionAdminCard(
     }
   }
 }
+
+@Composable
+fun AdminGoogleSheetTab(
+  isSuperAdmin: Boolean,
+  syncedSheetUrl: String?,
+  syncedSheetAtMillis: Long?,
+  onSyncGoogleSheet: () -> Unit,
+  onExportCsvSheet: () -> Unit,
+  onOpenGoogleSheet: (String) -> Unit,
+  appUpdateRelease: AppUpdateRelease? = null,
+  currentVersionCode: Int = BuildConfig.VERSION_CODE,
+  currentVersionName: String = BuildConfig.VERSION_NAME,
+  onLaunchAppUpdateClick: () -> Unit = {},
+  onToggleAppUpdateActive: (Boolean) -> Unit = {},
+  onInstallAppUpdate: (String) -> Unit = {},
+) {
+  val tokens = LocalPortalGlassTokens.current
+  val isNewerAvailable = appUpdateRelease?.isUpdateAvailable(currentVersionCode) == true
+
+  LazyColumn(
+    modifier = Modifier
+      .fillMaxSize()
+      .testTag("admin_googlesheet_lazy_list"),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+  ) {
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = "App Updates & Sheet Sync",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = if (isSuperAdmin) {
+            "Launch new app versions to notify all Staff & Students in real time, and sync institute rosters to Google Sheets."
+          } else {
+            "Check for newly launched app updates from Admin, and sync or export institute sheets."
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
+    // In-App Update Manager / Status Card
+    item {
+      GlassCard(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("app_update_manager_card"),
+        accentColor = if (isNewerAvailable) tokens.successText else tokens.primaryAccent,
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = if (isSuperAdmin) Icons.Filled.RocketLaunch else Icons.Filled.SystemUpdate,
+                contentDescription = null,
+                tint = if (isNewerAvailable) tokens.successText else tokens.primaryAccent,
+              )
+              Column {
+                Text(
+                  text = if (isSuperAdmin) "In-App Update Launcher" else "App Version & Updates",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Installed: v$currentVersionName (Build $currentVersionCode)",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            val badgeBg = when {
+              appUpdateRelease != null && appUpdateRelease.active -> tokens.successBg
+              appUpdateRelease != null && !appUpdateRelease.active -> tokens.warningBg
+              else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val badgeFg = when {
+              appUpdateRelease != null && appUpdateRelease.active -> tokens.successText
+              appUpdateRelease != null && !appUpdateRelease.active -> tokens.warningText
+              else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val badgeText = when {
+              appUpdateRelease == null -> "No Release"
+              appUpdateRelease.active -> "Live v${appUpdateRelease.versionName}"
+              else -> "Paused"
+            }
+            Surface(color = badgeBg, shape = RoundedCornerShape(12.dp)) {
+              Text(
+                text = badgeText,
+                color = badgeFg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          }
+
+          if (appUpdateRelease != null) {
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = appUpdateRelease.releaseTitle.ifBlank { "Version ${appUpdateRelease.versionName}" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                  )
+                  Surface(
+                    color = if (appUpdateRelease.mandatory) tokens.dangerBg else tokens.primaryAccentBg,
+                    shape = RoundedCornerShape(6.dp),
+                  ) {
+                    Text(
+                      text = if (appUpdateRelease.mandatory) "Mandatory" else "Optional",
+                      color = if (appUpdateRelease.mandatory) tokens.dangerText else tokens.primaryAccent,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+                Text(
+                  text = "Target Build: v${appUpdateRelease.versionName} (Code ${appUpdateRelease.versionCode})" +
+                    if (appUpdateRelease.publishedAtMillis > 0L) " • ${PortalFormatters.formatDate(appUpdateRelease.publishedAtMillis)}" else "",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (appUpdateRelease.releaseNotes.isNotBlank()) {
+                  Text(
+                    text = appUpdateRelease.releaseNotes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+              }
+            }
+          } else {
+            Text(
+              text = if (isSuperAdmin) {
+                "No app update published yet. Launch a new version with a Play Store or Drive HTTPS link to notify all Staff & Students instantly."
+              } else {
+                "Your app is up to date on v$currentVersionName."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          if (isSuperAdmin) {
+            if (appUpdateRelease != null) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Broadcast Update Alert",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = "Show live update banner & install prompt to Staff & Students",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Switch(
+                  checked = appUpdateRelease.active,
+                  onCheckedChange = onToggleAppUpdateActive,
+                  modifier = Modifier.testTag("toggle_app_update_active_switch"),
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Button(
+                onClick = onLaunchAppUpdateClick,
+                modifier = Modifier
+                  .weight(1f)
+                  .bounceClick()
+                  .testTag("launch_app_update_button"),
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.primaryButtonBg, contentColor = Color.White),
+              ) {
+                Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (appUpdateRelease == null) "Launch New Version" else "Publish New Build")
+              }
+              if (appUpdateRelease != null && appUpdateRelease.downloadUrl.startsWith("https://", ignoreCase = true)) {
+                OutlinedButton(
+                  onClick = { onInstallAppUpdate(appUpdateRelease.downloadUrl) },
+                  modifier = Modifier.testTag("preview_update_link_button"),
+                ) {
+                  Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("Test Link")
+                }
+              }
+            }
+          } else if (isNewerAvailable && appUpdateRelease != null) {
+            Button(
+              onClick = { onInstallAppUpdate(appUpdateRelease.downloadUrl) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .bounceClick()
+                .testTag("staff_install_update_button"),
+              colors = ButtonDefaults.buttonColors(containerColor = tokens.successButtonBg, contentColor = Color.White),
+            ) {
+              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Download & Install v${appUpdateRelease.versionName}")
+            }
+          }
+        }
+      }
+    }
+
+    // Master Google Sheet Sync Card
+    item {
+      GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        accentColor = tokens.primaryAccent,
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.TableChart,
+                contentDescription = null,
+                tint = tokens.primaryAccent,
+              )
+              Text(
+                text = "Master Google Sheet Roster",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            Surface(
+              color = if (!syncedSheetUrl.isNullOrBlank()) tokens.successBg else MaterialTheme.colorScheme.surfaceVariant,
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text(
+                text = if (!syncedSheetUrl.isNullOrBlank()) "Synced" else "Not Synced",
+                color = if (!syncedSheetUrl.isNullOrBlank()) tokens.successText else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          }
+
+          Text(
+            text = if (!syncedSheetUrl.isNullOrBlank()) {
+              val formattedTime = syncedSheetAtMillis?.let { PortalFormatters.formatDate(it) } ?: "Recently"
+              "Last synced at $formattedTime. Tap below to view online or re-sync latest grades."
+            } else {
+              "No Google Sheet synced yet for this session. Tap sync to push current students, courses, and exam scores."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          if (!syncedSheetUrl.isNullOrBlank()) {
+            OutlinedButton(
+              onClick = { onOpenGoogleSheet(syncedSheetUrl) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_google_sheet_button"),
+            ) {
+              Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Open Sheet in Browser")
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Button(
+              onClick = onSyncGoogleSheet,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("sync_google_sheet_button"),
+              colors = ButtonDefaults.buttonColors(containerColor = tokens.primaryButtonBg, contentColor = Color.White),
+            ) {
+              Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Sync Sheet")
+            }
+            OutlinedButton(
+              onClick = onExportCsvSheet,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("export_csv_sheet_button"),
+            ) {
+              Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Export CSV")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

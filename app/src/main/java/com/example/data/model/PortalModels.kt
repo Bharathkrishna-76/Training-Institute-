@@ -319,6 +319,26 @@ data class ParsedQuestionReview(
   val correctAnswer: String,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateRelease(
+  @DocumentId val id: String = "latest",
+  val versionCode: Int = 1,
+  val versionName: String = "1.0",
+  val releaseTitle: String = "",
+  val releaseNotes: String = "",
+  val downloadUrl: String = "",
+  val mandatory: Boolean = false,
+  val active: Boolean = true,
+  val publishedByUid: String = "",
+  val publishedByName: String = "",
+  val publishedAtMillis: Long = 0L,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun isUpdateAvailable(currentVersionCode: Int): Boolean =
+    active && versionCode > currentVersionCode && downloadUrl.trim().startsWith("https://", ignoreCase = true)
+}
+
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
   data class Success<T>(val data: T) : UiState<T>

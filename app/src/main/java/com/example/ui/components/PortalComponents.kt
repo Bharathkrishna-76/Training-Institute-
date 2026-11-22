@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.R
+
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
@@ -103,7 +105,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -136,15 +143,13 @@ import com.example.ui.theme.CategoryCyan
 import com.example.ui.theme.CategoryEmerald
 import com.example.ui.theme.CategoryRose
 import com.example.ui.theme.CategoryViolet
-import com.example.ui.theme.CobaltContainer
-import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.DarkCategoryAmber
+import com.example.ui.theme.DarkCategoryBlue
+import com.example.ui.theme.DarkCategoryCyan
+import com.example.ui.theme.DarkCategoryEmerald
+import com.example.ui.theme.DarkCategoryRose
+import com.example.ui.theme.DarkCategoryViolet
 import com.example.ui.theme.LocalPortalGlassTokens
-import com.example.ui.theme.StatusActiveBg
-import com.example.ui.theme.StatusActiveEmerald
-import com.example.ui.theme.StatusExpiredBg
-import com.example.ui.theme.StatusExpiredCrimson
-import com.example.ui.theme.StatusWarningAmber
-import com.example.ui.theme.StatusWarningBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -273,36 +278,95 @@ fun GlassCard(
 ) {
   val tokens = LocalPortalGlassTokens.current
   val baseColor = if (elevated) tokens.glassSurfaceElevated else tokens.glassSurface
-  val borderColor = if (accentColor != null) {
-    accentColor.copy(alpha = if (tokens.isDark) 0.42f else 0.28f)
+  val borderBrush = if (accentColor != null) {
+    Brush.linearGradient(
+      colors = listOf(
+        accentColor.copy(alpha = if (tokens.isDark) 0.65f else 0.42f),
+        tokens.neuBevelTop.copy(alpha = if (tokens.isDark) 0.55f else 0.90f),
+        tokens.neuBevelBottom.copy(alpha = if (tokens.isDark) 0.80f else 0.70f),
+      )
+    )
   } else {
-    tokens.glassBorder
+    Brush.linearGradient(
+      colors = listOf(
+        tokens.neuBevelTop.copy(alpha = if (tokens.isDark) 0.65f else 0.95f),
+        tokens.neuBevelBottom.copy(alpha = if (tokens.isDark) 0.85f else 0.75f),
+      )
+    )
   }
+
+  // Tactile Neumorphic dual-directional soft shadow (top-left highlight + bottom-right depth)
+  val neuShadowModifier = Modifier.drawBehind {
+    val radius = 20.dp.toPx()
+    val corner = CornerRadius(radius, radius)
+    val lift = if (elevated) 5.dp.toPx() else 3.5.dp.toPx()
+    val spread = if (elevated) 2.5.dp.toPx() else 1.5.dp.toPx()
+
+    // Outer ambient dark shadow (bottom-right)
+    drawRoundRect(
+      color = tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.42f else 0.24f),
+      topLeft = Offset(lift * 1.45f, lift * 1.45f),
+      size = Size(size.width + spread, size.height + spread),
+      cornerRadius = corner,
+    )
+    // Inner crisp dark shadow (bottom-right)
+    drawRoundRect(
+      color = tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.68f else 0.38f),
+      topLeft = Offset(lift, lift),
+      size = size,
+      cornerRadius = corner,
+    )
+    // Outer soft light specular glow (top-left)
+    drawRoundRect(
+      color = tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.22f else 0.55f),
+      topLeft = Offset(-lift * 1.25f, -lift * 1.25f),
+      size = size,
+      cornerRadius = corner,
+    )
+    // Inner light specular highlight (top-left)
+    drawRoundRect(
+      color = tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.44f else 0.88f),
+      topLeft = Offset(-lift * 0.75f, -lift * 0.75f),
+      size = size,
+      cornerRadius = corner,
+    )
+  }
+
   val interactiveModifier = if (onClick != null) {
     modifier
+      .then(neuShadowModifier)
       .bounceClick(enabled = enabled)
       .clip(shape)
       .clickable(enabled = enabled, onClick = onClick)
   } else {
-    modifier
+    modifier.then(neuShadowModifier)
   }
 
   Surface(
     modifier = interactiveModifier,
     shape = shape,
     color = baseColor,
-    border = BorderStroke(1.dp, borderColor),
-    shadowElevation = if (tokens.isDark) 0.dp else 4.dp,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    border = BorderStroke(1.2.dp, borderBrush),
+    shadowElevation = 0.dp,
   ) {
+    val surfaceSheen = Brush.linearGradient(
+      colors = listOf(
+        tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.14f else 0.45f),
+        Color.Transparent,
+        tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.18f else 0.08f),
+      )
+    )
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .background(surfaceSheen)
         .then(
           if (accentColor != null) {
             Modifier.background(
               Brush.horizontalGradient(
                 colors = listOf(
-                  accentColor.copy(alpha = if (tokens.isDark) 0.14f else 0.08f),
+                  accentColor.copy(alpha = if (tokens.isDark) 0.16f else 0.09f),
                   Color.Transparent,
                 )
               )
@@ -359,24 +423,35 @@ fun ThemeToggleButton(
   }
 }
 
-fun categoryAccentFor(category: String): Color {
+fun categoryAccentFor(category: String, isDark: Boolean = false): Color {
   val lower = category.trim().lowercase()
   return when {
-    lower.contains("mobile") || lower.contains("android") || lower.contains("kotlin") -> CategoryCyan
-    lower.contains("program") || lower.contains("java") || lower.contains("python") -> CategoryBlue
-    lower.contains("design") || lower.contains("ui") || lower.contains("ux") -> CategoryRose
-    lower.contains("data") || lower.contains("ai") || lower.contains("ml") -> CategoryViolet
-    lower.contains("web") || lower.contains("cloud") || lower.contains("devops") -> CategoryEmerald
-    lower.contains("security") || lower.contains("account") || lower.contains("office") -> CategoryAmber
+    lower.contains("mobile") || lower.contains("android") || lower.contains("kotlin") -> if (isDark) DarkCategoryCyan else CategoryCyan
+    lower.contains("program") || lower.contains("java") || lower.contains("python") -> if (isDark) DarkCategoryBlue else CategoryBlue
+    lower.contains("design") || lower.contains("ui") || lower.contains("ux") -> if (isDark) DarkCategoryRose else CategoryRose
+    lower.contains("data") || lower.contains("ai") || lower.contains("ml") -> if (isDark) DarkCategoryViolet else CategoryViolet
+    lower.contains("web") || lower.contains("cloud") || lower.contains("devops") -> if (isDark) DarkCategoryEmerald else CategoryEmerald
+    lower.contains("security") || lower.contains("account") || lower.contains("office") -> if (isDark) DarkCategoryAmber else CategoryAmber
     else -> {
-      val palette = listOf(
-        CategoryBlue,
-        CategoryViolet,
-        CategoryCyan,
-        CategoryEmerald,
-        CategoryAmber,
-        CategoryRose,
-      )
+      val palette = if (isDark) {
+        listOf(
+          DarkCategoryBlue,
+          DarkCategoryViolet,
+          DarkCategoryCyan,
+          DarkCategoryEmerald,
+          DarkCategoryAmber,
+          DarkCategoryRose,
+        )
+      } else {
+        listOf(
+          CategoryBlue,
+          CategoryViolet,
+          CategoryCyan,
+          CategoryEmerald,
+          CategoryAmber,
+          CategoryRose,
+        )
+      }
       palette[abs(lower.hashCode()) % palette.size]
     }
   }
@@ -388,8 +463,8 @@ fun CategorySectionHeader(
   count: Int,
   modifier: Modifier = Modifier,
 ) {
-  val accent = remember(category) { categoryAccentFor(category) }
   val tokens = LocalPortalGlassTokens.current
+  val accent = remember(category, tokens.isDark) { categoryAccentFor(category, tokens.isDark) }
   Row(
     modifier = modifier
       .fillMaxWidth()
@@ -454,15 +529,16 @@ fun LicenseStatusBadge(
   student: StudentRecord,
   modifier: Modifier = Modifier,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val now = System.currentTimeMillis()
   val expired = student.isLicenseExpired(now)
   val daysLeft = student.daysRemaining(now)
 
   val (bg, fg, label) = when {
-    !student.active -> Triple(StatusExpiredBg, StatusExpiredCrimson, "Inactive")
-    expired -> Triple(StatusExpiredBg, StatusExpiredCrimson, "Expired")
-    daysLeft <= 14 -> Triple(StatusWarningBg, StatusWarningAmber, "${daysLeft}d left")
-    else -> Triple(StatusActiveBg, StatusActiveEmerald, "Active • ${daysLeft}d")
+    !student.active -> Triple(tokens.dangerBg, tokens.dangerText, "Inactive")
+    expired -> Triple(tokens.dangerBg, tokens.dangerText, "Expired")
+    daysLeft <= 14 -> Triple(tokens.warningBg, tokens.warningText, "${daysLeft}d left")
+    else -> Triple(tokens.successBg, tokens.successText, "Active • ${daysLeft}d")
   }
 
   Surface(
@@ -485,10 +561,11 @@ fun MaterialTypeBadge(
   fileType: MaterialFileType,
   modifier: Modifier = Modifier,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val (bg, fg, icon) = when (fileType) {
-    MaterialFileType.PDF -> Triple(StatusExpiredBg, StatusExpiredCrimson, Icons.Filled.PictureAsPdf)
-    MaterialFileType.PPT -> Triple(StatusWarningBg, StatusWarningAmber, Icons.Filled.Slideshow)
-    MaterialFileType.DOCX -> Triple(CobaltContainer, CobaltPrimary, Icons.Filled.Description)
+    MaterialFileType.PDF -> Triple(tokens.dangerBg, tokens.dangerText, Icons.Filled.PictureAsPdf)
+    MaterialFileType.PPT -> Triple(tokens.warningBg, tokens.warningText, Icons.Filled.Slideshow)
+    MaterialFileType.DOCX -> Triple(tokens.primaryAccentBg, tokens.primaryAccent, Icons.Filled.Description)
   }
 
   Surface(
@@ -524,8 +601,8 @@ fun CourseSummaryCard(
   modifier: Modifier = Modifier,
   trailingContent: @Composable (() -> Unit)? = null,
 ) {
-  val accent = remember(course.category) { categoryAccentFor(course.category) }
   val tokens = LocalPortalGlassTokens.current
+  val accent = remember(course.category, tokens.isDark) { categoryAccentFor(course.category, tokens.isDark) }
 
   GlassCard(
     onClick = onClick,
@@ -630,10 +707,11 @@ fun MaterialItemCard(
   modifier: Modifier = Modifier,
   onDeleteClick: (() -> Unit)? = null,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val accent = when (material.parsedType) {
-    MaterialFileType.PDF -> StatusExpiredCrimson
-    MaterialFileType.PPT -> StatusWarningAmber
-    MaterialFileType.DOCX -> CobaltPrimary
+    MaterialFileType.PDF -> tokens.dangerText
+    MaterialFileType.PPT -> tokens.warningText
+    MaterialFileType.DOCX -> tokens.primaryAccent
   }
   val hasFolder = material.mainFolderName.isNotBlank() || material.subFolderName.isNotBlank()
 
@@ -697,7 +775,7 @@ fun MaterialItemCard(
         Icon(
           imageVector = Icons.Filled.Lock,
           contentDescription = "Locked due to expired license",
-          tint = StatusExpiredCrimson,
+          tint = tokens.dangerText,
           modifier = Modifier.padding(8.dp),
         )
       } else {
@@ -1356,15 +1434,16 @@ fun AnimatedExamTimer(
     label = "exam_timer_ring_fraction",
   )
 
+  val tokens = LocalPortalGlassTokens.current
   val targetAccentColor = when {
-    isLowTime -> StatusExpiredCrimson
-    isMidWarning -> StatusWarningAmber
-    else -> CobaltPrimary
+    isLowTime -> tokens.dangerText
+    isMidWarning -> tokens.warningText
+    else -> tokens.primaryAccent
   }
   val targetBgColor = when {
-    isLowTime -> StatusExpiredBg
-    isMidWarning -> StatusWarningBg
-    else -> CobaltContainer
+    isLowTime -> tokens.dangerBg
+    isMidWarning -> tokens.warningBg
+    else -> tokens.primaryAccentBg
   }
 
   val accentColor by animateColorAsState(
@@ -1494,6 +1573,7 @@ fun PortalWelcomeDialog(
   achievementTags: List<String>,
   onDismiss: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   val greeting = PortalWishesCatalog.timeOfDayGreeting()
   val displayTitle = if (!userName.isNullOrBlank()) "$greeting, $userName!" else "$greeting!"
 
@@ -1504,7 +1584,7 @@ fun PortalWelcomeDialog(
     GlassCard(
       shape = RoundedCornerShape(26.dp),
       elevated = true,
-      accentColor = CobaltPrimary,
+      accentColor = tokens.primaryAccent,
       modifier = Modifier
         .fillMaxWidth()
         .testTag("app_welcome_dialog"),
@@ -1522,7 +1602,7 @@ fun PortalWelcomeDialog(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Surface(
-            color = CobaltContainer,
+            color = tokens.primaryAccentBg,
             shape = RoundedCornerShape(50),
           ) {
             Row(
@@ -1533,13 +1613,13 @@ fun PortalWelcomeDialog(
               Icon(
                 imageVector = Icons.Filled.AutoAwesome,
                 contentDescription = null,
-                tint = CobaltPrimary,
+                tint = tokens.primaryAccent,
                 modifier = Modifier.size(15.dp),
               )
               Text(
                 text = roleLabel ?: "Institute Portal",
                 style = MaterialTheme.typography.labelSmall,
-                color = CobaltPrimary,
+                color = tokens.primaryAccent,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -1564,7 +1644,7 @@ fun PortalWelcomeDialog(
             Icon(
               imageVector = Icons.Filled.EmojiEvents,
               contentDescription = null,
-              tint = StatusWarningAmber,
+              tint = tokens.warningText,
               modifier = Modifier.size(18.dp),
             )
             Text(
@@ -1579,7 +1659,7 @@ fun PortalWelcomeDialog(
           ) {
             achievementTags.forEach { tag ->
               Surface(
-                color = StatusActiveBg,
+                color = tokens.successBg,
                 shape = RoundedCornerShape(50),
               ) {
                 Row(
@@ -1590,13 +1670,13 @@ fun PortalWelcomeDialog(
                   Icon(
                     imageVector = Icons.Filled.Verified,
                     contentDescription = null,
-                    tint = StatusActiveEmerald,
+                    tint = tokens.successText,
                     modifier = Modifier.size(13.dp),
                   )
                   Text(
                     text = tag,
                     style = MaterialTheme.typography.labelSmall,
-                    color = StatusActiveEmerald,
+                    color = tokens.successText,
                     fontWeight = FontWeight.SemiBold,
                   )
                 }
@@ -1631,9 +1711,10 @@ fun WelcomeAchievementBanner(
   achievementTags: List<String>,
   modifier: Modifier = Modifier,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   GlassCard(
     modifier = modifier.fillMaxWidth(),
-    accentColor = CobaltPrimary,
+    accentColor = tokens.primaryAccent,
   ) {
     Column(
       modifier = Modifier
@@ -1646,7 +1727,7 @@ fun WelcomeAchievementBanner(
           text = "${PortalWishesCatalog.timeOfDayGreeting()}, $userName!",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.primary,
+          color = tokens.primaryAccent,
         )
         Text(
           text = roleLabel,
@@ -1661,7 +1742,7 @@ fun WelcomeAchievementBanner(
         ) {
           achievementTags.forEach { tag ->
             Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+              color = tokens.primaryAccentBg,
               shape = RoundedCornerShape(50),
             ) {
               Row(
@@ -1672,14 +1753,14 @@ fun WelcomeAchievementBanner(
                 Icon(
                   imageVector = Icons.Filled.EmojiEvents,
                   contentDescription = null,
-                  tint = StatusWarningAmber,
+                  tint = tokens.warningText,
                   modifier = Modifier.size(13.dp),
                 )
                 Text(
                   text = tag,
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  color = tokens.primaryAccent,
                 )
               }
             }
@@ -1689,3 +1770,86 @@ fun WelcomeAchievementBanner(
     }
   }
 }
+
+@Composable
+fun AnimatedSplashScreen(
+  modifier: Modifier = Modifier,
+) {
+  val infiniteTransition = rememberInfiniteTransition(label = "splash_infinite")
+  val scale by infiniteTransition.animateFloat(
+    initialValue = 0.92f,
+    targetValue = 1.08f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(1200, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "splash_scale",
+  )
+  val alpha by infiniteTransition.animateFloat(
+    initialValue = 0.7f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(1200, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "splash_alpha",
+  )
+
+  AuroraBackground {
+    Box(
+      modifier = modifier
+        .fillMaxSize()
+        .testTag("animated_splash_screen"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.padding(24.dp),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(32.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = alpha),
+          modifier = Modifier
+            .size(110.dp)
+            .scale(scale),
+          shadowElevation = 8.dp,
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Image(
+              painter = painterResource(id = R.drawable.ic_launcher_art),
+              contentDescription = "App Logo",
+              modifier = Modifier
+                .size(76.dp)
+                .clip(RoundedCornerShape(24.dp)),
+            )
+          }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+          text = "Institute Learning Portal",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        Text(
+          text = "Loading Secure Portal & Cloud Sync...",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        CircularProgressIndicator(
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(36.dp),
+          strokeWidth = 3.dp,
+        )
+      }
+    }
+  }
+}
+
