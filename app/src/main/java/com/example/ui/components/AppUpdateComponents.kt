@@ -47,12 +47,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -713,6 +715,204 @@ fun AppUpdateNotificationBanner(
 }
 
 /**
+ * Clean, direct App Update Check section shared inside the Profile tab for Admin, Staff, and Student roles.
+ * Shows current build info, live update availability, release notes, direct Download & Install, and manual re-check.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PortalAppUpdateCheckSection(
+  appUpdateRelease: AppUpdateRelease?,
+  currentVersionCode: Int,
+  currentVersionName: String,
+  isChecking: Boolean = false,
+  onInstallUpdate: () -> Unit,
+  onCheckUpdates: () -> Unit,
+  modifier: Modifier = Modifier,
+  installButtonTestTag: String = "profile_install_update_button",
+  checkButtonTestTag: String = "profile_check_update_button",
+) {
+  val tokens = LocalPortalGlassTokens.current
+  val hasUpdate = appUpdateRelease?.isUpdateAvailable(currentVersionCode) == true
+  val isMandatory = hasUpdate && appUpdateRelease?.mandatory == true
+  val accentColor = when {
+    isMandatory -> tokens.dangerText
+    hasUpdate -> tokens.successText
+    else -> tokens.primaryAccent
+  }
+  val statusPillBg = when {
+    isMandatory -> tokens.dangerBg
+    hasUpdate -> tokens.successBg
+    else -> tokens.primaryAccentBg
+  }
+  val statusPillText = when {
+    isMandatory -> "Required v${appUpdateRelease?.versionName}"
+    hasUpdate -> "v${appUpdateRelease?.versionName} Ready"
+    else -> "Up to Date"
+  }
+
+  OutlinedEditorialCard(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("profile_update_check_section"),
+    accentColor = accentColor,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        StylishIconBadge(
+          icon = if (hasUpdate) Icons.Filled.SystemUpdate else Icons.Filled.CheckCircle,
+          contentDescription = "App update status",
+          accentColor = accentColor,
+          size = 44.dp,
+          iconSize = 22.dp,
+          style = IconBadgeStyle.GRADIENT_SQUIRCLE,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "App Update Check",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = "Installed: v$currentVersionName (Build $currentVersionCode)",
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Surface(
+          color = statusPillBg,
+          shape = RoundedCornerShape(999.dp),
+        ) {
+          Text(
+            text = statusPillText,
+            color = accentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+      }
+
+      if (hasUpdate && appUpdateRelease != null) {
+        TonalInsetCard(
+          modifier = Modifier.fillMaxWidth(),
+          accentColor = accentColor,
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = appUpdateRelease.releaseTitle.ifBlank { "Version ${appUpdateRelease.versionName} Available" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Surface(
+                color = if (isMandatory) tokens.dangerBg else tokens.primaryAccentBg,
+                shape = RoundedCornerShape(6.dp),
+              ) {
+                Text(
+                  text = if (isMandatory) "Mandatory" else "Optional",
+                  color = if (isMandatory) tokens.dangerText else tokens.primaryAccent,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+              }
+            }
+            val dateText = if (appUpdateRelease.publishedAtMillis > 0L) {
+              " • ${PortalFormatters.formatDate(appUpdateRelease.publishedAtMillis)}"
+            } else {
+              ""
+            }
+            Text(
+              text = "Target: v${appUpdateRelease.versionName} (Build ${appUpdateRelease.versionCode})$dateText",
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (appUpdateRelease.releaseNotes.isNotBlank()) {
+              Text(
+                text = appUpdateRelease.releaseNotes,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+        }
+
+        PortalPrimaryButton(
+          onClick = onInstallUpdate,
+          accentColor = if (isMandatory) tokens.dangerButtonBg else tokens.successButtonBg,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag(installButtonTestTag),
+        ) {
+          Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = "Download & Install v${appUpdateRelease.versionName}",
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      } else {
+        TonalInsetCard(
+          modifier = Modifier.fillMaxWidth(),
+          accentColor = tokens.primaryAccent,
+        ) {
+          Text(
+            text = "You are on the latest version (v$currentVersionName, Build $currentVersionCode). You will automatically receive a notification whenever a new version is published.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(12.dp),
+          )
+        }
+      }
+
+      PortalSoftActionButton(
+        onClick = onCheckUpdates,
+        enabled = !isChecking,
+        accentColor = tokens.primaryAccent,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag(checkButtonTestTag),
+      ) {
+        if (isChecking) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = tokens.primaryAccent,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("Checking for Updates...")
+        } else {
+          Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Check for Updates")
+        }
+      }
+    }
+  }
+}
+
+/**
  * Full-detail in-app update dialog popped automatically when Admin launches a new version.
  * Mandatory updates disable back/outside dismissal until user updates.
  */
@@ -854,35 +1054,17 @@ fun AppUpdatePromptDialog(
     },
     title = {
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
+        Surface(
+          color = accentColor.copy(alpha = 0.16f),
+          shape = RoundedCornerShape(8.dp),
         ) {
-          Surface(
-            color = accentColor.copy(alpha = 0.16f),
-            shape = RoundedCornerShape(8.dp),
-          ) {
-            Text(
-              text = if (release.mandatory) "MANDATORY" else "NEW VERSION",
-              color = accentColor,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.ExtraBold,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-          }
-          Surface(
-            color = if (isGitHubSource) tokens.tealBg else tokens.primaryAccentBg,
-            shape = RoundedCornerShape(8.dp),
-          ) {
-            Text(
-              text = sourceLabel,
-              color = if (isGitHubSource) tokens.tealAccent else tokens.primaryAccent,
-              style = MaterialTheme.typography.labelSmall,
-              fontFamily = JetBrainsMonoFontFamily,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-          }
+          Text(
+            text = if (release.mandatory) "MANDATORY UPDATE" else "NEW VERSION",
+            color = accentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1012,18 +1194,14 @@ fun AppUpdatePromptDialog(
         when (val state = installState) {
           AppUpdateInstallState.Idle -> {
             Surface(
-              color = if (isGitHubSource) tokens.tealBg else tokens.primaryAccentBg,
+              color = tokens.primaryAccentBg,
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = if (isGitHubSource) {
-                  "Downloads v${release.versionName} directly from GitHub Releases inside the app and launches the Android installer."
-                } else {
-                  "Downloads v${release.versionName} directly inside the app and launches the Android installer."
-                },
+                text = "Downloads v${release.versionName} directly inside the app and launches the Android installer.",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isGitHubSource) tokens.tealAccent else tokens.primaryAccent,
+                color = tokens.primaryAccent,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(10.dp),
               )
@@ -1144,8 +1322,11 @@ fun AppUpdatePromptDialog(
           }
         }
 
+        val cleanPublisher = release.publishedByName
+          .takeUnless { it.contains("github", ignoreCase = true) }
+          .orEmpty()
         val publishedLabel = buildString {
-          if (release.publishedByName.isNotBlank()) append("Launched by ${release.publishedByName}")
+          if (cleanPublisher.isNotBlank()) append(cleanPublisher)
           if (release.publishedAtMillis > 0L) {
             if (isNotEmpty()) append(" • ")
             append(PortalFormatters.formatDate(release.publishedAtMillis))
@@ -1172,7 +1353,7 @@ fun AppUpdatePromptDialog(
           ) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Accept & Install")
+            Text("Download & Install")
           }
         }
         is AppUpdateInstallState.Downloading -> {

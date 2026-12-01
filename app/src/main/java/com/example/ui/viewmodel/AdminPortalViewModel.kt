@@ -514,7 +514,7 @@ class AdminPortalViewModel(
     onUpdateFound: (AppUpdateRelease) -> Unit = {},
   ) {
     viewModelScope.launch {
-      _actionState.value = AdminActionState.Busy("Checking Firestore & GitHub Releases for updates...")
+      _actionState.value = AdminActionState.Busy("Checking for app updates...")
       val firestoreResult = portalRepository.fetchLatestAppUpdateFromServer()
       val firestoreRelease = firestoreResult.getOrNull()
 
@@ -572,9 +572,8 @@ class AdminPortalViewModel(
           )
         }
         bestRelease.isUpdateAvailable(currentVersionCode) -> {
-          val sourceTag = AppUpdateLinkNormalizer.detectSourceLabel(bestRelease.downloadUrl)
           _actionState.value = AdminActionState.Feedback(
-            "Update v${bestRelease.versionName} (Build ${bestRelease.versionCode}) available via $sourceTag!"
+            "Update v${bestRelease.versionName} (Build ${bestRelease.versionCode}) is ready to download!"
           )
           onUpdateFound(bestRelease)
         }

@@ -44,7 +44,7 @@ data class GitHubReleaseInfo(
   fun toAppUpdateRelease(
     mandatory: Boolean = false,
     currentVersionCode: Int = 0,
-    publishedByName: String = "GitHub Releases ($repoSlug)",
+    publishedByName: String = "Institute Learning Portal",
   ): AppUpdateRelease {
     val enforcedByMinimum = minimumVersionCode > 0 && currentVersionCode in 1 until minimumVersionCode
     return AppUpdateRelease(
@@ -221,10 +221,12 @@ object GitHubReleasesClient {
   }
 
   fun stripInternalMarkers(body: String): String {
-    return htmlCommentRegex.replace(body, "")
+    val withoutComments = htmlCommentRegex.replace(body, "")
       .replace("\r\n", "\n")
+    val withoutMetadata = withoutComments
+      .substringBefore("**Build Metadata**")
       .trim()
-      .take(2000)
+    return withoutMetadata.take(2000)
   }
 
   fun parseIso8601UtcMillis(raw: String?): Long {

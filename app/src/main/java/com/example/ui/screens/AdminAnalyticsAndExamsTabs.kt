@@ -109,8 +109,6 @@ import com.example.ui.components.BentoMetricCard
 import com.example.ui.components.CategorizedOptionItem
 import com.example.ui.components.CategorizedOptionsSection
 import com.example.ui.components.DesignerSymbolButton
-import com.example.ui.components.GitHubReleasesIntegrationCard
-import com.example.ui.components.GitHubWorkflowSetupCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.IconBadgeStyle
 import com.example.ui.components.InitialsMonogram
@@ -2103,29 +2101,6 @@ fun AdminGoogleSheetTab(
           }
         }
       }
-      }
-
-      // GitHub Releases Sync & APK Broadcast Card
-      item {
-        GitHubReleasesIntegrationCard(
-          isSuperAdmin = isSuperAdmin,
-          savedRepoSlug = githubRepoSlug,
-          fetchState = githubReleaseState,
-          currentVersionCode = currentVersionCode,
-          onSyncGitHubRepo = onSyncGitHubRepo,
-          onBroadcastGitHubRelease = onBroadcastGitHubRelease,
-          onInstallGitHubRelease = onInstallGitHubRelease,
-          onOpenGitHubUrl = onOpenGoogleSheet,
-        )
-      }
-
-      if (isSuperAdmin) {
-        item {
-          GitHubWorkflowSetupCard(
-            currentVersionCode = currentVersionCode,
-            onCommandCopied = onWorkflowCommandCopied,
-          )
-        }
       }
     }
 

@@ -172,6 +172,7 @@ import com.example.ui.components.currentPortalLayoutMetrics
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.AppUpdatePromptDialog
+import com.example.ui.components.PortalAppUpdateCheckSection
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.CategorizedOptionItem
 import com.example.ui.components.CategorizedOptionsSection
@@ -245,6 +246,8 @@ fun StudentPortalScreen(
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showUpdateDialog by remember { mutableStateOf(false) }
+  var autoStartUpdateDownload by remember { mutableStateOf(false) }
+  var isCheckingUpdates by remember { mutableStateOf(false) }
   var showGlobalFocusTimer by remember { mutableStateOf(false) }
   var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -310,6 +313,7 @@ fun StudentPortalScreen(
 
   LaunchedEffect(openUpdateRequestId, isUpdateAvailable) {
     if (openUpdateRequestId > 0 && isUpdateAvailable) {
+      autoStartUpdateDownload = true
       showUpdateDialog = true
     }
   }
@@ -346,8 +350,10 @@ fun StudentPortalScreen(
       release = activeRelease,
       currentVersionName = BuildConfig.VERSION_NAME,
       currentVersionCode = BuildConfig.VERSION_CODE,
+      autoStartDownload = autoStartUpdateDownload,
       onDismiss = {
         dismissedUpdateKey = "${activeRelease.versionCode}_${activeRelease.publishedAtMillis}"
+        autoStartUpdateDownload = false
         showUpdateDialog = false
       },
     )
@@ -769,8 +775,14 @@ fun StudentPortalScreen(
                 AppUpdateNotificationBanner(
                   release = activeRelease,
                   currentVersionName = BuildConfig.VERSION_NAME,
-                  onInstallClick = { showUpdateDialog = true },
-                  onDetailsClick = { showUpdateDialog = true },
+                  onInstallClick = {
+                    autoStartUpdateDownload = true
+                    showUpdateDialog = true
+                  },
+                  onDetailsClick = {
+                    autoStartUpdateDownload = false
+                    showUpdateDialog = true
+                  },
                 )
               }
 
@@ -819,15 +831,22 @@ fun StudentPortalScreen(
                       studentRecord = studentRecord,
                       assignedCourseCount = enrolledCourses.size,
                       appUpdateRelease = appUpdateRelease,
-                      onInstallUpdate = { _ -> showUpdateDialog = true },
+                      isCheckingUpdates = isCheckingUpdates,
+                      onInstallUpdate = { _ ->
+                        autoStartUpdateDownload = true
+                        showUpdateDialog = true
+                      },
                       onCheckUpdates = {
+                        isCheckingUpdates = true
                         viewModel.checkForAppUpdates(
                           currentVersionCode = BuildConfig.VERSION_CODE,
                           currentVersionName = BuildConfig.VERSION_NAME,
                           context = context,
                         ) { available, message, release ->
+                          isCheckingUpdates = false
                           if (available && release != null) {
                             AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                            autoStartUpdateDownload = false
                             showUpdateDialog = true
                           }
                           coroutineScope.launch {
@@ -2432,6 +2451,7 @@ private fun StudentProfileTab(
   studentRecord: StudentRecord?,
   assignedCourseCount: Int,
   appUpdateRelease: AppUpdateRelease? = null,
+  isCheckingUpdates: Boolean = false,
   onInstallUpdate: (String) -> Unit = {},
   onCheckUpdates: () -> Unit = {},
   onSignOut: () -> Unit,
@@ -2446,7 +2466,7 @@ private fun StudentProfileTab(
       PortalCategoryTabItem("academic", "Enrollment", Icons.Filled.Badge, testTag = "profile_cat_academic"),
       PortalCategoryTabItem(
         key = "updates",
-        label = "Updates & Help",
+        label = "Check Update",
         icon = Icons.Filled.SystemUpdate,
         badgeCount = if (hasUpdate) 1 else null,
         testTag = "profile_cat_updates",
@@ -2554,59 +2574,18 @@ private fun StudentProfileTab(
 
     if (selectedProfileCategory == "all" || selectedProfileCategory == "updates") {
       item {
-        OutlinedEditorialCard(
-          modifier = Modifier.fillMaxWidth(),
-          accentColor = if (hasUpdate) tokens.successText else tokens.primaryAccent,
-        ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            ProfileDetailRow(
-              icon = Icons.Filled.SystemUpdate,
-              label = "App Version",
-              value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-            )
-            if (hasUpdate && appUpdateRelease != null) {
-              Text(
-                text = "New version v${appUpdateRelease.versionName} available: ${appUpdateRelease.releaseTitle}",
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.successText,
-                fontWeight = FontWeight.SemiBold,
-              )
-              PortalPrimaryButton(
-                onClick = { onInstallUpdate(appUpdateRelease.downloadUrl) },
-                accentColor = tokens.successButtonBg,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("student_profile_install_update_button"),
-              ) {
-                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Install v${appUpdateRelease.versionName}", fontWeight = FontWeight.Bold)
-              }
-            } else {
-              Text(
-                text = "You are running the latest version.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            PortalSoftActionButton(
-              onClick = onCheckUpdates,
-              accentColor = tokens.primaryAccent,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("student_check_update_button"),
-            ) {
-              Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Check for Updates")
-            }
-          }
-        }
+        PortalAppUpdateCheckSection(
+          appUpdateRelease = appUpdateRelease,
+          currentVersionCode = BuildConfig.VERSION_CODE,
+          currentVersionName = BuildConfig.VERSION_NAME,
+          isChecking = isCheckingUpdates,
+          onInstallUpdate = {
+            appUpdateRelease?.let { onInstallUpdate(it.downloadUrl) }
+          },
+          onCheckUpdates = onCheckUpdates,
+          installButtonTestTag = "student_profile_install_update_button",
+          checkButtonTestTag = "student_check_update_button",
+        )
       }
     }
 

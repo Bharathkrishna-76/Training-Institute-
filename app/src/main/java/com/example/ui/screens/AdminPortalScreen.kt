@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.AlertDialog
@@ -252,6 +254,7 @@ fun AdminPortalScreen(
   var prefilledGitHubRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
   var githubDirectInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
   var showStaffUpdateDialog by remember { mutableStateOf(false) }
+  var autoStartUpdateDownload by remember { mutableStateOf(false) }
   var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   var showPreviewUpdateDialog by remember { mutableStateOf(false) }
   var editingStudent by remember { mutableStateOf<StudentRecord?>(null) }
@@ -288,6 +291,7 @@ fun AdminPortalScreen(
 
   LaunchedEffect(openUpdateRequestId, appUpdateRelease) {
     if (openUpdateRequestId > 0 && appUpdateRelease != null) {
+      autoStartUpdateDownload = isUpdateAvailable
       showStaffUpdateDialog = true
       if (!isUpdateAvailable) {
         showPreviewUpdateDialog = true
@@ -465,8 +469,10 @@ fun AdminPortalScreen(
       currentVersionName = BuildConfig.VERSION_NAME,
       currentVersionCode = BuildConfig.VERSION_CODE,
       allowDismissEvenIfMandatory = isSuperAdmin || showPreviewUpdateDialog,
+      autoStartDownload = autoStartUpdateDownload && isUpdateAvailable,
       onDismiss = {
         dismissedUpdateKey = "${activeRelease.versionCode}_${activeRelease.publishedAtMillis}"
+        autoStartUpdateDownload = false
         showStaffUpdateDialog = false
         showPreviewUpdateDialog = false
       },
@@ -967,6 +973,15 @@ fun AdminPortalScreen(
           contentDescription = "Analytics & Data Charts",
           testTag = "admin_tab_analytics_charts",
         ),
+        AdminRoleNavItem(
+          index = 6,
+          label = "Profile",
+          railLabel = "Profile",
+          selectedIcon = Icons.Filled.Person,
+          unselectedIcon = Icons.Outlined.Person,
+          contentDescription = "My Profile & Check Update",
+          testTag = "admin_tab_profile",
+        ),
       )
     } else {
       listOf(
@@ -1024,6 +1039,15 @@ fun AdminPortalScreen(
           contentDescription = "Analytics & Data Charts",
           testTag = "admin_tab_analytics_charts",
         ),
+        AdminRoleNavItem(
+          index = 6,
+          label = "Profile",
+          railLabel = "Profile",
+          selectedIcon = Icons.Filled.Person,
+          unselectedIcon = Icons.Outlined.Person,
+          contentDescription = "My Profile & Check Update",
+          testTag = "admin_tab_profile",
+        ),
       )
     }
   }
@@ -1051,6 +1075,7 @@ fun AdminPortalScreen(
     students.size,
     questionsCount,
     staffCount,
+    isUpdateAvailable,
     tokens,
   ) {
     if (isSuperAdmin) {
@@ -1180,8 +1205,17 @@ fun AdminPortalScreen(
         ),
         PortalDrawerCategory(
           title = "Account",
-          accentColor = tokens.dangerText,
+          accentColor = tokens.primaryAccent,
           items = listOf(
+            PortalDrawerEntry(
+              id = "sb_profile",
+              label = "Profile & Check Update",
+              icon = Icons.Filled.Person,
+              selected = selectedTab == 6,
+              badgeText = if (isUpdateAvailable) "New" else null,
+              testTag = "sidebar_item_profile",
+              onClick = { closeAndRun { selectedTab = 6 } },
+            ),
             PortalDrawerEntry(
               id = "sb_signout",
               label = "Sign Out",
@@ -1293,8 +1327,17 @@ fun AdminPortalScreen(
         ),
         PortalDrawerCategory(
           title = "Account",
-          accentColor = tokens.dangerText,
+          accentColor = tokens.primaryAccent,
           items = listOf(
+            PortalDrawerEntry(
+              id = "sb_profile",
+              label = "Profile & Check Update",
+              icon = Icons.Filled.Person,
+              selected = selectedTab == 6,
+              badgeText = if (isUpdateAvailable) "New" else null,
+              testTag = "sidebar_item_profile",
+              onClick = { closeAndRun { selectedTab = 6 } },
+            ),
             PortalDrawerEntry(
               id = "sb_signout",
               label = "Sign Out",
@@ -1410,14 +1453,20 @@ fun AdminPortalScreen(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(2.dp))
+                val isProfileActive = selectedTab == 6
                 IconButton(
-                  onClick = onSignOut,
-                  modifier = Modifier.testTag("admin_sign_out_button"),
+                  onClick = { selectedTab = 6 },
+                  modifier = Modifier.testTag("admin_tab_profile"),
                 ) {
                   Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = stringResource(R.string.sign_out),
+                    imageVector = if (isProfileActive) Icons.Filled.Person else Icons.Outlined.Person,
+                    contentDescription = "My Profile & Check Update",
+                    tint = when {
+                      isUpdateAvailable -> tokens.successText
+                      isProfileActive -> tokens.primaryAccent
+                      else -> MaterialTheme.colorScheme.onSurface
+                    },
                   )
                 }
               },
@@ -1634,8 +1683,14 @@ fun AdminPortalScreen(
                 AppUpdateNotificationBanner(
                   release = activeRelease,
                   currentVersionName = BuildConfig.VERSION_NAME,
-                  onInstallClick = { showStaffUpdateDialog = true },
-                  onDetailsClick = { showStaffUpdateDialog = true },
+                  onInstallClick = {
+                    autoStartUpdateDownload = true
+                    showStaffUpdateDialog = true
+                  },
+                  onDetailsClick = {
+                    autoStartUpdateDownload = false
+                    showStaffUpdateDialog = true
+                  },
                 )
               }
 
@@ -1778,6 +1833,32 @@ fun AdminPortalScreen(
                       onWorkflowCommandCopied = { message ->
                         viewModel.postFeedback(message)
                       },
+                    )
+                    6 -> AdminStaffProfileTab(
+                      profile = profile,
+                      isSuperAdmin = isSuperAdmin,
+                      coursesCount = courses.size,
+                      studentsCount = students.size,
+                      staffCount = staffCount,
+                      appUpdateRelease = appUpdateRelease,
+                      isCheckingUpdates = actionState is AdminActionState.Busy,
+                      onInstallUpdate = {
+                        autoStartUpdateDownload = true
+                        showStaffUpdateDialog = true
+                      },
+                      onCheckUpdates = {
+                        viewModel.checkForAppUpdates(
+                          currentVersionCode = BuildConfig.VERSION_CODE,
+                          currentVersionName = BuildConfig.VERSION_NAME,
+                          context = context,
+                          onUpdateFound = { release ->
+                            AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                            autoStartUpdateDownload = false
+                            showStaffUpdateDialog = true
+                          },
+                        )
+                      },
+                      onSignOut = onSignOut,
                     )
                     else -> AdminExamsAndStaffTab(
                       isSuperAdmin = isSuperAdmin,

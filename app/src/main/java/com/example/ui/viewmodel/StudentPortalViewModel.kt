@@ -220,10 +220,9 @@ class StudentPortalViewModel(
       }
 
       if (resolvedRelease != null && resolvedRelease.isUpdateAvailable(currentVersionCode)) {
-        val sourceLabel = AppUpdateLinkNormalizer.detectSourceLabel(resolvedRelease.downloadUrl)
         onResult(
           true,
-          "New version v${resolvedRelease.versionName} (Build ${resolvedRelease.versionCode}) available via $sourceLabel!",
+          "New version v${resolvedRelease.versionName} (Build ${resolvedRelease.versionCode}) is ready to download!",
           resolvedRelease,
         )
       } else if (result.isFailure && resolvedRelease == null) {
