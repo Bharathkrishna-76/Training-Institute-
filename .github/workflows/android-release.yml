@@ -1,4 +1,4 @@
-name: Build & Publish Android APK Release
+name: Build & Publish
 
 on:
   push:
@@ -6,45 +6,32 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      bump_type:
-        description: 'Auto version bump when version_name is blank (minor: 5.0 -> 5.1, major: 5.0 -> 6.0, patch: 5.0 -> 5.0.1)'
+      tag_name:
+        description: 'Release tag (e.g. v5.1 — leave blank to auto-bump)'
         required: false
-        default: 'minor'
+        default: ''
+        type: string
+      build_type:
+        description: 'Build variant (auto uses release if signing secrets exist, else signed debug APK)'
+        required: true
+        default: 'auto'
         type: choice
         options:
-          - minor
-          - major
-          - patch
-      version_name:
-        description: 'Optional custom version name (e.g. 6.0). Leave empty to auto-bump to the next version'
-        required: false
-        default: ''
-        type: string
-      version_code:
-        description: 'Optional custom Android versionCode (e.g. 6). Leave empty to auto-increment (+1)'
-        required: false
-        default: ''
-        type: string
-      release_title:
-        description: 'Release headline shown in the In-App Updater'
-        required: false
-        default: ''
-        type: string
-      release_notes:
-        description: 'What is new in this release'
-        required: false
-        default: ''
-        type: string
-      build_variant:
-        description: 'APK build variant (debug matches AI Studio installs; release uses upload keystore secrets)'
-        required: false
-        default: 'debug'
-        type: choice
-        options:
+          - auto
           - debug
           - release
+      release_notes:
+        description: 'Optional in-app release notes (leave blank to auto-generate from git commits)'
+        required: false
+        default: ''
+        type: string
+      minimum_version_code:
+        description: 'Optional minimum_version_code for mandatory updates (leave blank to keep existing)'
+        required: false
+        default: ''
+        type: string
       prerelease:
-        description: 'Mark GitHub Release as pre-release'
+        description: 'Mark as pre-release (skips auto-publishing to Firestore in-app update feed)'
         required: false
         default: false
         type: boolean
@@ -54,7 +41,7 @@ permissions:
 
 jobs:
   build-and-release-apk:
-    name: Build APK & Create GitHub Release
+    name: Build & Publish APK
     runs-on: ubuntu-latest
 
     steps:
@@ -76,8 +63,8 @@ jobs:
 
       - name: Preflight Config & Android SDK Setup
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || secrets.GOOGLE_SERVICE_JSON || vars.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICE_JSON_BASE64 }}
         run: |
           set -euo pipefail
 
@@ -96,22 +83,18 @@ jobs:
           fi
 
           if [[ ! -f app/google-services.json ]]; then
-            MSG="app/google-services.json is missing in GitHub. Add a GitHub Actions Repository Secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json (from AI Studio), then re-run this workflow."
+            MSG="GitHub Actions secret GOOGLE_SERVICES_JSON is empty or not in Repository secrets. In GitHub open your repo -> Settings -> Secrets and variables -> Actions -> Secrets tab -> Repository secrets -> New repository secret -> Name: GOOGLE_SERVICES_JSON."
             echo "::error title=Missing Firebase Config::${MSG}"
             {
-              echo "### ❌ Build Failed: Missing \`app/google-services.json\`"
-              echo "1. Open **app/google-services.json** in AI Studio and copy all of its text."
-              echo "2. In GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**."
-              echo "3. Set Name to \`GOOGLE_SERVICES_JSON\`, paste the JSON content, and save."
-              echo "4. Re-run **Build & Publish Android APK Release**."
+              echo "### ❌ Build Failed: \`GOOGLE_SERVICES_JSON\` Secret Not Found"
+              echo "Add \`GOOGLE_SERVICES_JSON\` under **GitHub Repo → Settings → Secrets and variables → Actions → Repository secrets**, then re-run **Build & Publish**."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
           # Validate JSON structure before Gradle runs
           if ! python3 -c 'import json, pathlib; json.loads(pathlib.Path("app/google-services.json").read_text(encoding="utf-8"))'; then
-            MSG="app/google-services.json is not valid JSON. Check the GOOGLE_SERVICES_JSON secret value."
-            echo "::error title=Invalid Firebase Config::${MSG}"
+            echo "::error title=Invalid Firebase Config::app/google-services.json is not valid JSON. Check the GOOGLE_SERVICES_JSON secret value."
             exit 1
           fi
 
@@ -123,15 +106,13 @@ jobs:
             yes | "$SDKMANAGER" --install "platforms;android-36.1" "build-tools;36.0.0" > /dev/null 2>&1 || true
           fi
 
-      - name: Resolve Release Version & Build Code
+      - name: Resolve Release Tag, Version Code & Minimum Version
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_BUMP_TYPE: ${{ inputs.bump_type }}
-          INPUT_VERSION_NAME: ${{ inputs.version_name }}
-          INPUT_VERSION_CODE: ${{ inputs.version_code }}
-          INPUT_RELEASE_TITLE: ${{ inputs.release_title }}
-          INPUT_VARIANT: ${{ inputs.build_variant }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_MIN_VERSION_CODE: ${{ inputs.minimum_version_code }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -142,8 +123,8 @@ jobs:
           gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
           m_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
           m_code = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
-          gradle_version_name = m_name.group(1) if m_name else "1.0"
-          gradle_version_code = int(m_code.group(1)) if m_code else 1
+          gradle_version_name = m_name.group(1) if m_name else "5.0"
+          gradle_version_code = int(m_code.group(1)) if m_code else 5
 
           def parse_semver(raw: str):
             cleaned = re.sub(r'^[vV]', '', raw.strip()).split('+')[0].split('-')[0]
@@ -154,23 +135,16 @@ jobs:
               nums.append(0)
             return (nums[0], nums[1], nums[2])
 
-          def format_bumped(base_tuple, bump_type: str):
-            maj, mino, pat = base_tuple
-            if bump_type == "major":
-              return f"{maj + 1}.0", (maj + 1, 0, 0)
-            elif bump_type == "patch":
-              return f"{maj}.{mino}.{pat + 1}", (maj, mino, pat + 1)
-            else:
-              return f"{maj}.{mino + 1}", (maj, mino + 1, 0)
+          def bump_minor(base_tuple):
+            maj, mino, _ = base_tuple
+            return f"{maj}.{mino + 1}", (maj, mino + 1, 0)
 
-          # Discover existing tags and GitHub Releases so every workflow run auto-bumps above them
           existing_tags = set()
           highest_semver = parse_semver(gradle_version_name)
           highest_code = gradle_version_code
+          previous_min_version_code = 0
 
-          git_tags = subprocess.run(
-            ["git", "tag", "-l", "v*"], capture_output=True, text=True
-          )
+          git_tags = subprocess.run(["git", "tag", "-l", "v*"], capture_output=True, text=True)
           if git_tags.returncode == 0:
             for tag in git_tags.stdout.splitlines():
               tag = tag.strip()
@@ -201,6 +175,10 @@ jobs:
                 m_comment = re.search(r'portal-build-code:\s*(\d+)', body)
                 if m_comment:
                   highest_code = max(highest_code, int(m_comment.group(1)))
+                if previous_min_version_code == 0 and not rel.get("prerelease", False):
+                  m_min = re.search(r'portal-min-version-code:\s*(\d+)', body)
+                  if m_min:
+                    previous_min_version_code = int(m_min.group(1))
                 for asset in rel.get("assets") or []:
                   m_asset = re.search(r'-b(\d+)-', asset.get("name") or "")
                   if m_asset:
@@ -208,53 +186,57 @@ jobs:
             except Exception:
               pass
 
-          input_version_name = (os.environ.get("INPUT_VERSION_NAME") or "").strip()
-          input_version_code = (os.environ.get("INPUT_VERSION_CODE") or "").strip()
-          input_bump_type = (os.environ.get("INPUT_BUMP_TYPE") or "minor").strip().lower()
-          input_release_title = (os.environ.get("INPUT_RELEASE_TITLE") or "").strip()
-          input_variant = (os.environ.get("INPUT_VARIANT") or "debug").strip() or "debug"
+          input_tag = (os.environ.get("INPUT_TAG_NAME") or "").strip()
+          input_build_type = (os.environ.get("INPUT_BUILD_TYPE") or "auto").strip().lower()
+          input_min_code = (os.environ.get("INPUT_MIN_VERSION_CODE") or "").strip()
           ref_type = (os.environ.get("REF_TYPE") or "").strip()
           ref_name = (os.environ.get("REF_NAME") or "").strip()
 
-          if input_version_name:
-            version_name = re.sub(r'^[vV]', '', input_version_name)
+          if input_tag:
+            version_name = re.sub(r'^[vV]', '', input_tag)
+            tag_name = input_tag if input_tag.startswith(("v", "V")) else f"v{version_name}"
           elif ref_type == "tag" and ref_name:
+            tag_name = ref_name
             version_name = re.sub(r'^[vV]', '', ref_name)
           else:
-            version_name, bumped_tuple = format_bumped(highest_semver, input_bump_type)
+            version_name, bumped_tuple = bump_minor(highest_semver)
             while f"v{version_name}" in existing_tags:
-              version_name, bumped_tuple = format_bumped(bumped_tuple, "minor" if input_bump_type == "major" else input_bump_type)
+              version_name, bumped_tuple = bump_minor(bumped_tuple)
+            tag_name = f"v{version_name}"
 
           if not re.match(r'^[0-9A-Za-z._+-]+$', version_name):
-            print(f"::error title=Invalid Version Name::Invalid version name: {version_name}")
+            print(f"::error title=Invalid Release Tag::Invalid release tag/version: {tag_name}")
             raise SystemExit(1)
 
-          if input_version_code:
-            version_code = int(input_version_code)
-          elif ref_type == "tag" and ref_name:
-            m_tag_build = re.search(r'[\+bB](\d+)$', ref_name)
-            if m_tag_build:
-              version_code = int(m_tag_build.group(1))
-            else:
-              version_code = highest_code + 1
+          m_tag_build = re.search(r'[\+bB](\d+)$', tag_name)
+          if m_tag_build:
+            version_code = max(int(m_tag_build.group(1)), highest_code + 1)
           else:
             version_code = highest_code + 1
 
           if version_code < 1 or version_code > 100000:
-            print(f"::error title=Invalid Version Code::Invalid versionCode (must be 1..100000): {version_code}")
+            print(f"::error title=Invalid Version Code::versionCode out of range (1..100000): {version_code}")
             raise SystemExit(1)
 
-          tag_name = ref_name if (ref_type == "tag" and ref_name) else f"v{version_name}"
-          release_title = input_release_title or f"Institute Learning Portal v{version_name}"
+          if input_min_code:
+            if not input_min_code.isdigit():
+              print(f"::error title=Invalid minimum_version_code::Must be a positive integer: {input_min_code}")
+              raise SystemExit(1)
+            min_version_code = int(input_min_code)
+          else:
+            min_version_code = previous_min_version_code
+
+          release_title = f"Institute Learning Portal v{version_name}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"version_name={version_name}\n")
             out.write(f"version_code={version_code}\n")
             out.write(f"tag_name={tag_name}\n")
             out.write(f"release_title={release_title}\n")
-            out.write(f"variant={input_variant}\n")
+            out.write(f"build_type={input_build_type}\n")
+            out.write(f"min_version_code={min_version_code}\n")
 
-          print(f"Auto-resolved release: tag={tag_name}, versionName={version_name}, versionCode={version_code}, variant={input_variant} (previous highest code={highest_code})")
+          print(f"Resolved release: tag={tag_name}, versionName={version_name}, versionCode={version_code}, minVersionCode={min_version_code}, buildType={input_build_type}")
           PY
 
       - name: Apply Release Version to app/build.gradle.kts
@@ -277,12 +259,24 @@ jobs:
       - name: Prepare Signing Keystore
         id: signing
         env:
-          VARIANT: ${{ steps.version.outputs.variant }}
+          BUILD_TYPE: ${{ steps.version.outputs.build_type }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if [[ "$VARIANT" == "release" && -n "$KEYSTORE_BASE64" ]]; then
+          HAS_RELEASE_SIGNING=false
+          if [[ -n "$KEYSTORE_BASE64" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" ]]; then
+            HAS_RELEASE_SIGNING=true
+          fi
+
+          if [[ "$BUILD_TYPE" == "release" && "$HAS_RELEASE_SIGNING" != "true" ]]; then
+            echo "::error title=Missing Release Signing Secrets::build_type=release requires KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD repository secrets (or use build_type=auto)."
+            exit 1
+          fi
+
+          if [[ ("$BUILD_TYPE" == "release" || "$BUILD_TYPE" == "auto") && "$HAS_RELEASE_SIGNING" == "true" ]]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > my-upload-key.jks
             echo "gradle_task=:app:assembleRelease" >> "$GITHUB_OUTPUT"
             echo "apk_source=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
@@ -358,30 +352,77 @@ jobs:
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Release Notes Body
+      - name: Build In-App Release Notes
+        id: notes
         env:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          MIN_VERSION_CODE: ${{ steps.version.outputs.min_version_code }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           SHA256: ${{ steps.package.outputs.sha256 }}
           INPUT_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
-          {
-            echo "<!-- portal-build-code: ${VERSION_CODE} -->"
-            echo "<!-- portal-sha256: ${SHA256} -->"
-            if [[ -n "$INPUT_NOTES" ]]; then
-              echo "$INPUT_NOTES"
-            else
-              echo "• Automated APK release v${VERSION_NAME} (Build ${VERSION_CODE})"
-              echo "• Direct in-app download & install enabled via GitHub Releases"
-            fi
-            echo ""
-            echo "**Build Metadata**"
-            echo "- Version: \`v${VERSION_NAME}\` (Build \`${VERSION_CODE}\`)"
-            echo "- APK File: \`${APK_NAME}\`"
-            echo "- SHA-256: \`${SHA256}\`"
-          } > dist-release/release-notes.md
+          python3 - <<'PY'
+          import os, pathlib, subprocess
+
+          input_notes = (os.environ.get("INPUT_NOTES") or "").strip()
+          version_name = os.environ["VERSION_NAME"]
+          version_code = os.environ["VERSION_CODE"]
+          min_version_code = int(os.environ.get("MIN_VERSION_CODE") or "0")
+          tag_name = os.environ["TAG_NAME"]
+          apk_name = os.environ["APK_NAME"]
+          sha256 = os.environ["SHA256"]
+
+          if input_notes:
+            in_app_notes = input_notes
+          else:
+            prev_tag = ""
+            tag_list = subprocess.run(
+              ["git", "tag", "--sort=-v:refname", "-l", "v*"],
+              capture_output=True, text=True
+            )
+            if tag_list.returncode == 0:
+              for t in tag_list.stdout.splitlines():
+                t = t.strip()
+                if t and t != tag_name:
+                  prev_tag = t
+                  break
+            log_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+            git_log = subprocess.run(
+              ["git", "log", log_range, "--no-merges", "--pretty=format:• %s", "-n", "12"],
+              capture_output=True, text=True
+            )
+            commits = [line.strip() for line in git_log.stdout.splitlines() if line.strip()]
+            if commits:
+              in_app_notes = "\n".join(commits)
+            else:
+              in_app_notes = (
+                f"• Release v{version_name} (Build {version_code})\n"
+                "• Performance improvements & stability enhancements"
+              )
+
+          in_app_notes = in_app_notes[:1800].strip()
+          pathlib.Path("dist-release/in-app-notes.txt").write_text(in_app_notes + "\n", encoding="utf-8")
+
+          lines = [
+            f"<!-- portal-build-code: {version_code} -->",
+            f"<!-- portal-min-version-code: {min_version_code} -->",
+            f"<!-- portal-sha256: {sha256} -->",
+            in_app_notes,
+            "",
+            "**Build Metadata**",
+            f"- Version: `v{version_name}` (Build `{version_code}`)",
+          ]
+          if min_version_code > 0:
+            lines.append(f"- Minimum Mandatory Build Code: `{min_version_code}`")
+          lines.extend([
+            f"- APK File: `{apk_name}`",
+            f"- SHA-256: `{sha256}`",
+          ])
+          pathlib.Path("dist-release/release-notes.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
 
       - name: Clean Up Keystore Files
         if: always()
@@ -389,11 +430,13 @@ jobs:
           rm -f my-upload-key.jks debug.keystore
 
       - name: Publish GitHub Release
+        id: gh_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ steps.version.outputs.tag_name }}
           RELEASE_TITLE: ${{ steps.version.outputs.release_title }}
           APK_PATH: ${{ steps.package.outputs.apk_path }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
           IS_PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
           set -o pipefail
@@ -410,12 +453,6 @@ jobs:
               gh release upload "$TAG_NAME" "$APK_PATH" dist-release/SHA256SUMS.txt --clobber) 2>&1 | tee /tmp/release.log; then
               ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
               echo "::error title=GitHub Release Update Failed::${ERR_MSG}"
-              {
-                echo "### ❌ Publish GitHub Release Failed"
-                echo '```text'
-                cat /tmp/release.log
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
           else
@@ -427,19 +464,135 @@ jobs:
               ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"} 2>&1 | tee /tmp/release.log; then
               ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
               echo "::error title=GitHub Release Create Failed::${ERR_MSG}"
-              {
-                echo "### ❌ Publish GitHub Release Failed"
-                echo '```text'
-                cat /tmp/release.log
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
           fi
 
+          APK_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${APK_NAME}"
+          echo "apk_download_url=${APK_DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
+
           {
             echo "### ✅ Published GitHub Release \`${TAG_NAME}\`"
             echo "- **Version**: \`v${{ steps.version.outputs.version_name }}\` (Build \`${{ steps.version.outputs.version_code }}\`)"
-            echo "- **APK Asset**: \`${{ steps.package.outputs.apk_name }}\`"
+            echo "- **Variant**: \`${{ steps.signing.outputs.actual_variant }}\`"
+            echo "- **Minimum Mandatory Build**: \`${{ steps.version.outputs.min_version_code }}\`"
+            echo "- **APK Asset**: [\`${APK_NAME}\`](${APK_DOWNLOAD_URL})"
             echo "- **SHA-256**: \`${{ steps.package.outputs.sha256 }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Auto-Publish In-App Update Feed to Firestore
+        if: ${{ inputs.prerelease != true }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          MIN_VERSION_CODE: ${{ steps.version.outputs.min_version_code }}
+          RELEASE_TITLE: ${{ steps.version.outputs.release_title }}
+          APK_DOWNLOAD_URL: ${{ steps.gh_release.outputs.apk_download_url }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]]; then
+            {
+              echo ""
+              echo "ℹ️ **Firestore Auto-Broadcast skipped** (\`FIREBASE_SERVICE_ACCOUNT_JSON\` secret not set)."
+              echo "- APKs built by this workflow automatically check **GitHub Releases** directly on launch and via *Check for Updates Now*."
+              echo "- To also push instant Firestore broadcasts to older installed builds, add a Firebase Service Account JSON as repository secret \`FIREBASE_SERVICE_ACCOUNT_JSON\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          python3 - <<'PY'
+          import base64, datetime, json, os, pathlib, subprocess, tempfile, time, urllib.parse, urllib.request
+
+          sa = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"])
+          client_email = sa["client_email"]
+          private_key = sa["private_key"]
+          project_id = sa.get("project_id") or "gen-lang-client-0916654373"
+          database_id = "ai-studio-android-eduporta-0f5e0f22-a2f7-4e5d-855c-31ce94d5647b"
+
+          def b64url(data: bytes) -> str:
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          now = int(time.time())
+          header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+          claim = b64url(json.dumps({
+            "iss": client_email,
+            "scope": "https://www.googleapis.com/auth/datastore",
+            "aud": "https://oauth2.googleapis.com/token",
+            "iat": now,
+            "exp": now + 3600,
+          }, separators=(",", ":")).encode())
+          signing_input = f"{header}.{claim}".encode("ascii")
+
+          with tempfile.NamedTemporaryFile("w", delete=False) as kf:
+            kf.write(private_key)
+            key_path = kf.name
+
+          try:
+            sig = subprocess.check_output(
+              ["openssl", "dgst", "-sha256", "-sign", key_path],
+              input=signing_input,
+            )
+          finally:
+            os.unlink(key_path)
+
+          assertion = f"{header}.{claim}.{b64url(sig)}"
+          token_req = urllib.request.Request(
+            "https://oauth2.googleapis.com/token",
+            data=urllib.parse.urlencode({
+              "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+              "assertion": assertion,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+          )
+          with urllib.request.urlopen(token_req, timeout=20) as resp:
+            access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
+
+          version_code = int(os.environ["VERSION_CODE"])
+          min_version_code = int(os.environ.get("MIN_VERSION_CODE") or "0")
+          version_name = os.environ["VERSION_NAME"]
+          release_title = os.environ["RELEASE_TITLE"][:120]
+          download_url = os.environ["APK_DOWNLOAD_URL"][:2000]
+          release_notes = pathlib.Path("dist-release/in-app-notes.txt").read_text(encoding="utf-8").strip()[:2000]
+          now_millis = int(time.time() * 1000)
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          doc_url = (
+            f"https://firestore.googleapis.com/v1/projects/{project_id}"
+            f"/databases/{database_id}/documents/app_updates/latest"
+          )
+          payload = {
+            "fields": {
+              "versionCode": {"integerValue": str(version_code)},
+              "versionName": {"stringValue": version_name},
+              "releaseTitle": {"stringValue": release_title},
+              "releaseNotes": {"stringValue": release_notes},
+              "downloadUrl": {"stringValue": download_url},
+              "mandatory": {"booleanValue": min_version_code > 0},
+              "active": {"booleanValue": True},
+              "publishedByUid": {"stringValue": "github_actions"},
+              "publishedByName": {"stringValue": "GitHub Build & Publish"},
+              "publishedAtMillis": {"integerValue": str(now_millis)},
+              "updatedAt": {"timestampValue": now_iso},
+            }
+          }
+          patch_req = urllib.request.Request(
+            doc_url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="PATCH",
+            headers={
+              "Authorization": f"Bearer {access_token}",
+              "Content-Type": "application/json",
+            },
+          )
+          with urllib.request.urlopen(patch_req, timeout=20) as resp:
+            if resp.status not in (200, 201):
+              raise RuntimeError(f"Firestore PATCH failed with HTTP {resp.status}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as sf:
+              sf.write("\n### 🔔 Firestore In-App Update Feed Updated\n")
+              sf.write(f"- Live broadcast pushed to `app_updates/latest` (`v{version_name}`, Build `{version_code}`).\n")
+          print(f"Firestore app_updates/latest updated to v{version_name} (Build {version_code})")
+          PY

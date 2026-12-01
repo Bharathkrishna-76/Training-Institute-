@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
@@ -129,8 +130,12 @@ class StudentPortalViewModel(
       _manualAppUpdateOverride,
     ) { live, manual ->
       when {
-        live != null && manual != null ->
-          if (manual.publishedAtMillis >= live.publishedAtMillis) manual else live
+        live != null && manual != null -> when {
+          manual.versionCode > live.versionCode -> manual
+          live.versionCode > manual.versionCode -> live
+          manual.publishedAtMillis >= live.publishedAtMillis -> manual
+          else -> live
+        }
         live != null -> live
         else -> manual
       }
@@ -143,10 +148,25 @@ class StudentPortalViewModel(
 
   init {
     viewModelScope.launch {
-      portalRepository.fetchLatestAppUpdateFromServer().onSuccess { release ->
-        if (release != null) {
-          _manualAppUpdateOverride.value = release
-        }
+      val firestoreRelease = portalRepository.fetchLatestAppUpdateFromServer().getOrNull()
+      val repoSlug = GitHubReleaseConfigStore.defaultRepoSlug()
+        .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
+      val githubRelease = if (repoSlug.isNotBlank()) {
+        GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = false).getOrNull()
+          ?.takeIf { it.hasInstallableApk }
+          ?.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
+      } else {
+        null
+      }
+      val bestRelease = when {
+        firestoreRelease != null && githubRelease != null ->
+          if (githubRelease.versionCode > firestoreRelease.versionCode) githubRelease else firestoreRelease
+        firestoreRelease != null -> firestoreRelease
+        githubRelease != null -> githubRelease
+        else -> null
+      }
+      if (bestRelease != null) {
+        _manualAppUpdateOverride.value = bestRelease
       }
     }
   }
@@ -161,13 +181,14 @@ class StudentPortalViewModel(
       val result = portalRepository.fetchLatestAppUpdateFromServer()
       val firestoreRelease = result.getOrNull()
 
-      val repoSlug = AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty())
-        ?: context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }?.takeIf { it.isNotBlank() }
+      val repoSlug = context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }?.takeIf { it.isNotBlank() }
+        ?: GitHubReleaseConfigStore.defaultRepoSlug().takeIf { it.isNotBlank() }
+        ?: AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty())
 
       val githubRelease = if (!repoSlug.isNullOrBlank()) {
-        GitHubReleasesClient.fetchLatestRelease(repoSlug).getOrNull()
+        GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = false).getOrNull()
           ?.takeIf { it.hasInstallableApk }
-          ?.toAppUpdateRelease()
+          ?.toAppUpdateRelease(currentVersionCode = currentVersionCode)
       } else {
         null
       }

@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.BuildConfig
 import com.example.data.model.AppUpdateRelease
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,26 +36,31 @@ data class GitHubReleaseInfo(
   val publishedAtMillis: Long,
   val prerelease: Boolean,
   val apkAsset: GitHubReleaseAsset?,
+  val minimumVersionCode: Int = 0,
 ) {
   val hasInstallableApk: Boolean
     get() = apkAsset != null && apkAsset.downloadUrl.startsWith("https://", ignoreCase = true)
 
   fun toAppUpdateRelease(
     mandatory: Boolean = false,
+    currentVersionCode: Int = 0,
     publishedByName: String = "GitHub Releases ($repoSlug)",
-  ): AppUpdateRelease = AppUpdateRelease(
-    id = "github_$id",
-    versionCode = versionCode,
-    versionName = versionName,
-    releaseTitle = releaseTitle.ifBlank { "Version $versionName" },
-    releaseNotes = releaseNotes,
-    downloadUrl = apkAsset?.downloadUrl ?: htmlUrl,
-    mandatory = mandatory,
-    active = true,
-    publishedByUid = "github_releases",
-    publishedByName = publishedByName,
-    publishedAtMillis = if (publishedAtMillis > 0L) publishedAtMillis else System.currentTimeMillis(),
-  )
+  ): AppUpdateRelease {
+    val enforcedByMinimum = minimumVersionCode > 0 && currentVersionCode in 1 until minimumVersionCode
+    return AppUpdateRelease(
+      id = "github_$id",
+      versionCode = versionCode,
+      versionName = versionName,
+      releaseTitle = releaseTitle.ifBlank { "Version $versionName" },
+      releaseNotes = releaseNotes,
+      downloadUrl = apkAsset?.downloadUrl ?: htmlUrl,
+      mandatory = mandatory || enforcedByMinimum,
+      active = true,
+      publishedByUid = "github_releases",
+      publishedByName = publishedByName,
+      publishedAtMillis = if (publishedAtMillis > 0L) publishedAtMillis else System.currentTimeMillis(),
+    )
+  }
 }
 
 sealed interface GitHubReleaseFetchState {
@@ -74,11 +80,15 @@ object GitHubReleaseConfigStore {
   private const val PREFS_NAME = "portal_github_releases_config"
   private const val KEY_REPO_SLUG = "repo_slug"
 
+  fun defaultRepoSlug(): String =
+    GitHubReleasesClient.parseRepoSlug(BuildConfig.GITHUB_RELEASE_REPO).orEmpty()
+
   fun loadRepoSlug(context: Context): String {
-    return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .getString(KEY_REPO_SLUG, "")
       .orEmpty()
       .trim()
+    return saved.ifBlank { defaultRepoSlug() }
   }
 
   fun saveRepoSlug(context: Context, repoSlug: String) {
@@ -110,6 +120,7 @@ object GitHubReleasesClient {
     RegexOption.IGNORE_CASE,
   )
   private val buildCodeCommentRegex = Regex("""portal-build-code\s*:\s*(\d{1,6})""", RegexOption.IGNORE_CASE)
+  private val minVersionCodeCommentRegex = Regex("""portal-min-version-code\s*:\s*(\d{1,6})""", RegexOption.IGNORE_CASE)
   private val sha256CommentRegex = Regex("""portal-sha256\s*:\s*([0-9a-fA-F]{64})""", RegexOption.IGNORE_CASE)
   private val buildCodeTextRegex = Regex("""\bbuild(?:\s*code)?\s*[:#-]?\s*(\d{1,6})\b""", RegexOption.IGNORE_CASE)
   private val tagBuildSuffixRegex = Regex("""(?:\+|[-_]b)(\d{1,6})$""", RegexOption.IGNORE_CASE)
@@ -238,6 +249,12 @@ object GitHubReleasesClient {
 
     val rawBody = json.optString("body", "")
     val bodySha256 = sha256CommentRegex.find(rawBody)?.groupValues?.getOrNull(1)?.lowercase(Locale.US)
+    val minimumVersionCode = minVersionCodeCommentRegex.find(rawBody)
+      ?.groupValues
+      ?.getOrNull(1)
+      ?.toIntOrNull()
+      ?.takeIf { it in 1..100000 }
+      ?: 0
     val htmlUrl = json.optString("html_url", "").trim().takeIf { isAllowedGitHubAssetUrl(it) }.orEmpty()
     val publishedAtMillis = parseIso8601UtcMillis(
       json.optString("published_at", "").ifBlank { json.optString("created_at", "") }
@@ -298,10 +315,14 @@ object GitHubReleasesClient {
       publishedAtMillis = publishedAtMillis,
       prerelease = prerelease,
       apkAsset = chosenApk,
+      minimumVersionCode = minimumVersionCode,
     )
   }
 
-  suspend fun fetchLatestRelease(repoInput: String): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
+  suspend fun fetchLatestRelease(
+    repoInput: String,
+    includePrereleases: Boolean = false,
+  ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
     val slug = parseRepoSlug(repoInput)
       ?: return@withContext Result.failure(
         IllegalArgumentException("Enter a valid GitHub repository (e.g. username/repo-name).")
@@ -311,19 +332,22 @@ object GitHubReleasesClient {
       val latestResponse = executeGitHubApiGet("https://api.github.com/repos/$slug/releases/latest")
       if (latestResponse.isSuccess) {
         val parsed = parseReleaseJson(slug, JSONObject(latestResponse.getOrThrow()))
-        if (parsed != null) return@withContext Result.success(parsed)
+        if (parsed != null && (!parsed.prerelease || includePrereleases)) {
+          return@withContext Result.success(parsed)
+        }
       }
 
-      // Fallback to /releases list (covers repos that only have pre-releases)
+      // Fallback to /releases list (filtering out pre-releases unless explicitly requested)
       val listResult = fetchRecentReleases(slug, limit = 10)
       listResult.fold(
         onSuccess = { releases ->
-          val best = releases.firstOrNull { it.hasInstallableApk } ?: releases.firstOrNull()
+          val eligible = if (includePrereleases) releases else releases.filter { !it.prerelease }
+          val best = eligible.firstOrNull { it.hasInstallableApk } ?: eligible.firstOrNull()
           if (best != null) {
             Result.success(best)
           } else {
             Result.failure(
-              IOException("No GitHub Releases found in $slug yet. Run the Android Release workflow or push a v* tag first.")
+              IOException("No stable GitHub Releases found in $slug yet. Run the Build & Publish workflow first.")
             )
           }
         },
