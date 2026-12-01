@@ -67,6 +67,7 @@ jobs:
 
       - name: Preflight Config & Android SDK Setup
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
@@ -76,18 +77,32 @@ jobs:
             touch .env.example
           fi
 
-          # Restore app/google-services.json from secret if missing from repository
-          if [[ ! -f app/google-services.json && -n "$GOOGLE_SERVICES_JSON_BASE64" ]]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+          # Restore app/google-services.json from GitHub Secret if not committed to repository
+          if [[ ! -f app/google-services.json ]]; then
+            if [[ -n "$GOOGLE_SERVICES_JSON" ]]; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            elif [[ -n "$GOOGLE_SERVICES_JSON_BASE64" ]]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            fi
           fi
 
           if [[ ! -f app/google-services.json ]]; then
-            MSG="app/google-services.json is missing from this GitHub repository. Commit app/google-services.json (or add repository secret GOOGLE_SERVICES_JSON_BASE64) so default_web_client_id can be generated."
+            MSG="app/google-services.json is missing in GitHub. Add a GitHub Actions Repository Secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json (from AI Studio), then re-run this workflow."
             echo "::error title=Missing Firebase Config::${MSG}"
             {
-              echo "### ❌ Build Failed: Missing Firebase Config"
-              echo "$MSG"
+              echo "### ❌ Build Failed: Missing \`app/google-services.json\`"
+              echo "1. Open **app/google-services.json** in AI Studio and copy all of its text."
+              echo "2. In GitHub, go to **Settings → Secrets and variables → Actions → New repository secret**."
+              echo "3. Set Name to \`GOOGLE_SERVICES_JSON\`, paste the JSON content, and save."
+              echo "4. Re-run **Build & Publish Android APK Release**."
             } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # Validate JSON structure before Gradle runs
+          if ! python3 -c 'import json, pathlib; json.loads(pathlib.Path("app/google-services.json").read_text(encoding="utf-8"))'; then
+            MSG="app/google-services.json is not valid JSON. Check the GOOGLE_SERVICES_JSON secret value."
+            echo "::error title=Invalid Firebase Config::${MSG}"
             exit 1
           fi
 
@@ -191,6 +206,7 @@ jobs:
         env:
           VARIANT: ${{ steps.version.outputs.variant }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [[ "$VARIANT" == "release" && -n "$KEYSTORE_BASE64" ]]; then
@@ -199,7 +215,9 @@ jobs:
             echo "apk_source=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
             echo "actual_variant=release" >> "$GITHUB_OUTPUT"
           else
-            if [[ -f debug.keystore.base64 ]]; then
+            if [[ -n "$DEBUG_KEYSTORE_BASE64" ]]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > debug.keystore || rm -f debug.keystore
+            elif [[ -f debug.keystore.base64 ]]; then
               tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore || rm -f debug.keystore
             fi
             if [[ ! -f debug.keystore ]] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
