@@ -76,6 +76,7 @@ import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.repository.GoogleDriveRepository
+import com.example.data.repository.PortalRepository
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.ResponsiveDialogBody
 import com.example.ui.theme.LocalPortalGlassTokens
@@ -269,6 +270,7 @@ fun StudentEditorDialog(
           onValueChange = { email = it; error = null },
           label = { Text("Student Google Email") },
           placeholder = { Text("student@gmail.com") },
+          supportingText = { Text("Must match the exact Google email used to sign in.") },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
@@ -395,16 +397,18 @@ fun StudentEditorDialog(
     confirmButton = {
       Button(
         onClick = {
+          val cleanEmail = PortalRepository.normalizeEmail(email)
           when {
             fullName.trim().length < 2 -> error = "Name must be at least 2 characters"
-            !email.trim().contains("@") -> error = "Valid Google email is required"
+            !cleanEmail.contains("@") || cleanEmail.startsWith("@") || cleanEmail.endsWith("@") ->
+              error = "Valid Google email is required"
             enrollmentNumber.trim().isBlank() -> error = "Enrollment number is required"
             else -> onConfirm(
-              fullName,
-              email,
-              phone,
-              batchName,
-              enrollmentNumber,
+              fullName.trim(),
+              cleanEmail,
+              phone.trim(),
+              batchName.trim(),
+              enrollmentNumber.trim(),
               selectedCourseIds.toList(),
               expiryMillis,
               active,
@@ -815,6 +819,7 @@ fun AddStaffDialog(
           onValueChange = { email = it; error = null },
           label = { Text("Staff Google Email") },
           placeholder = { Text("faculty@gmail.com") },
+          supportingText = { Text("Must match the exact Google email used to sign in.") },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
@@ -842,12 +847,14 @@ fun AddStaffDialog(
     confirmButton = {
       Button(
         onClick = {
+          val cleanEmail = PortalRepository.normalizeEmail(email)
           when {
             fullName.trim().length < 2 -> error = "Staff name must be at least 2 characters"
-            !email.trim().contains("@") -> error = "Valid Google email is required"
+            !cleanEmail.contains("@") || cleanEmail.startsWith("@") || cleanEmail.endsWith("@") ->
+              error = "Valid Google email is required"
             department.trim().isBlank() -> error = "Department is required"
             designation.trim().isBlank() -> error = "Designation is required"
-            else -> onConfirm(fullName, email, department, designation)
+            else -> onConfirm(fullName.trim(), cleanEmail, department.trim(), designation.trim())
           }
         },
         modifier = Modifier.testTag("save_staff_button"),

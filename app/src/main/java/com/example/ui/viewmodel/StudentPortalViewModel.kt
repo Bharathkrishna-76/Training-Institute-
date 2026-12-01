@@ -78,18 +78,38 @@ class StudentPortalViewModel(
   private val studentDisplayName: String,
 ) : ViewModel() {
 
+  private val _serverStudentOverride = MutableStateFlow<StudentRecord?>(null)
+  private val _isRefreshingEnrollment = MutableStateFlow(false)
+  val isRefreshingEnrollment: StateFlow<Boolean> = _isRefreshingEnrollment.asStateFlow()
+
   val studentRecordState: StateFlow<UiState<StudentRecord?>> =
-    portalRepository.observeMyStudentRecord(studentEmail)
-      .map<StudentRecord?, UiState<StudentRecord?>> { UiState.Success(it) }
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        Log.w(TAG, "Error observing student record", rootError)
-        emit(UiState.Error(rootError.message ?: "Failed to load student profile"))
+    combine(
+      portalRepository.observeMyStudentRecord(studentEmail)
+        .map<StudentRecord?, UiState<StudentRecord?>> { UiState.Success(it) }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val rootError = firestoreError ?: error
+          Log.w(TAG, "Error observing student record", rootError)
+          emit(UiState.Error(rootError.message ?: "Failed to load student profile"))
+        },
+      _serverStudentOverride,
+    ) { liveState, serverOverride ->
+      when (liveState) {
+        is UiState.Success -> {
+          val resolved = liveState.data ?: serverOverride
+          UiState.Success(resolved)
+        }
+        is UiState.Error -> {
+          if (serverOverride != null) UiState.Success(serverOverride) else liveState
+        }
+        UiState.Loading -> {
+          if (serverOverride != null) UiState.Success(serverOverride) else UiState.Loading
+        }
       }
+    }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -151,6 +171,40 @@ class StudentPortalViewModel(
 
   init {
     refreshAppUpdatesSilently(force = true)
+    refreshEnrollmentFromServer()
+  }
+
+  fun refreshEnrollmentFromServer(
+    onResult: ((found: Boolean, message: String) -> Unit)? = null,
+  ) {
+    if (_isRefreshingEnrollment.value) return
+    viewModelScope.launch {
+      _isRefreshingEnrollment.value = true
+      try {
+        val result = portalRepository.fetchMyStudentRecordFromServer(studentEmail)
+        result.fold(
+          onSuccess = { record ->
+            if (record != null) {
+              _serverStudentOverride.value = record
+              onResult?.invoke(true, "Access refreshed! Your enrollment is active.")
+            } else {
+              onResult?.invoke(
+                false,
+                "No roster record found yet for $studentEmail. Confirm the exact email in Admin Panel.",
+              )
+            }
+          },
+          onFailure = { err ->
+            onResult?.invoke(
+              false,
+              err.localizedMessage ?: "Unable to refresh access right now.",
+            )
+          },
+        )
+      } finally {
+        _isRefreshingEnrollment.value = false
+      }
+    }
   }
 
   fun refreshAppUpdatesSilently(context: Context? = null, force: Boolean = false) {

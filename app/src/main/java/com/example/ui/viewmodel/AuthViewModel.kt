@@ -143,7 +143,10 @@ class AuthViewModel(
         _sessionState.value = SessionUiState.Loading
       }
       try {
-        val profileResult = authRepository.resolveOrCreateUserProfile(user)
+        val profileResult = authRepository.resolveOrCreateUserProfile(
+          user = user,
+          forceTokenRefresh = forceRefresh,
+        )
         profileResult.fold(
           onSuccess = { profile ->
             _sessionState.value = SessionUiState.Authenticated(user = user, profile = profile)

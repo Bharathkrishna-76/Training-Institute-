@@ -1060,6 +1060,9 @@ fun AdminPortalScreen(
   BackHandler(enabled = drawerState.isOpen) {
     drawerScope.launch { drawerState.close() }
   }
+  BackHandler(enabled = selectedCourse == null && !drawerState.isOpen && selectedTab != 0) {
+    selectedTab = 0
+  }
 
   val closeAndRun: (() -> Unit) -> Unit = { action ->
     drawerScope.launch {
@@ -1387,7 +1390,9 @@ fun AdminPortalScreen(
                 Column {
                   Text(
                     text = selectedCourse?.title ?: when (selectedTab) {
+                      3 -> "Logs & Sheets"
                       5 -> "Analytics"
+                      6 -> "Profile"
                       else -> if (isSuperAdmin) "Super Admin" else "Staff Portal"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -1527,7 +1532,7 @@ fun AdminPortalScreen(
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
             val dockNavItems = roleNavItems
-              .filter { it.index != 3 && it.index != 5 }
+              .filter { it.index != 3 && it.index != 5 && it.index != 6 }
               .map { nav ->
                 PortalCurvedNavItem(
                   index = nav.index,

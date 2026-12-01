@@ -38,6 +38,7 @@ import com.example.data.repository.GitHubReleaseFetchState
 import com.example.data.repository.GitHubReleaseInfo
 import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
+import com.example.data.repository.PortalRepository
 import com.example.ui.components.AnimatedExamTimer
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdatePromptDialog
@@ -58,6 +59,7 @@ import com.example.ui.screens.AdminCoursesTab
 import com.example.ui.screens.AdminExamsAndStaffTab
 import com.example.ui.screens.AdminGoogleSheetTab
 import com.example.ui.screens.AdminLogsAndSyncHubTab
+import com.example.ui.screens.AdminStaffProfileTab
 import com.example.ui.screens.ConductReexaminationDialog
 import com.example.ui.screens.ConfigureStudentTestsDialog
 import com.example.ui.screens.CreateCourseDialog
@@ -1371,5 +1373,113 @@ class PortalScreensRobolectricTest {
     composeTestRule.onNodeWithTag("github_install_apk_button").performScrollTo().performClick()
     assertEquals(parsed.id, installed?.id)
     composeTestRule.onNodeWithTag("github_workflow_setup_card").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `portal repository normalizes emails with invisible spaces and produces deterministic keys`() {
+    assertEquals(
+      "new.staff@gmail.com",
+      PortalRepository.normalizeEmail("  \u200BNew.Staff@GMAIL.com\u00A0 "),
+    )
+    assertEquals(
+      "student_1@example.com",
+      PortalRepository.normalizeEmail("\uFEFF Student_1 @ Example.COM "),
+    )
+    assertEquals(
+      "new_staff_gmail_com",
+      PortalRepository.emailToKey("  New.Staff@GMAIL.com "),
+    )
+    assertEquals(
+      "bharath_krishna-76_gmail_com",
+      PortalRepository.emailToKey("Bharath.Krishna-76@gmail.com"),
+    )
+  }
+
+  @Test
+  fun `add staff dialog normalizes email with whitespace before submitting`() {
+    var submittedEmail = ""
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AddStaffDialog(
+          onConfirm = { _, email, _, _ -> submittedEmail = email },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("staff_name_input").performTextInput("Kiran Rao")
+    composeTestRule.onNodeWithTag("staff_email_input").performTextInput("  Kiran.Rao@Gmail.COM ")
+    composeTestRule.onNodeWithTag("save_staff_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("kiran.rao@gmail.com", submittedEmail)
+  }
+
+  @Test
+  fun `admin staff profile tab exposes check update tab and triggers check action`() {
+    var checkClicked = false
+    var signOutClicked = false
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AdminStaffProfileTab(
+          profile = UserProfile(
+            id = "u_staff",
+            uid = "u_staff",
+            displayName = "Bharath Krishna",
+            email = "bharath7676krishna@gmail.com",
+            role = UserRole.STAFF.name,
+          ),
+          isSuperAdmin = false,
+          coursesCount = 2,
+          studentsCount = 5,
+          staffCount = 1,
+          appUpdateRelease = null,
+          isCheckingUpdates = false,
+          onInstallUpdate = {},
+          onCheckUpdates = { checkClicked = true },
+          onSignOut = { signOutClicked = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_profile_category_tabs").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_profile_cat_check_update").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_profile_lazy_list")
+      .performScrollToNode(hasTestTag("admin_profile_check_update_button"))
+    composeTestRule.onNodeWithTag("admin_profile_check_update_button").performClick()
+    assertTrue(checkClicked)
+
+    composeTestRule.onNodeWithTag("admin_profile_lazy_list")
+      .performScrollToNode(hasTestTag("admin_profile_sign_out_button"))
+    composeTestRule.onNodeWithTag("admin_profile_sign_out_button").performClick()
+    assertTrue(signOutClicked)
+  }
+
+  @Test
+  fun `student courses tab pending enrollment card triggers refresh access`() {
+    var refreshed = false
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        StudentCoursesTab(
+          profile = UserProfile(
+            id = "u_new",
+            uid = "u_new",
+            displayName = "New Learner",
+            email = "newlearner@gmail.com",
+            role = UserRole.STUDENT.name,
+          ),
+          studentRecordState = UiState.Success(null),
+          coursesState = UiState.Success(emptyList()),
+          onCourseClick = {},
+          isRefreshingAccess = false,
+          onRefreshRole = { refreshed = true },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_courses_lazy_list")
+      .performScrollToNode(hasTestTag("pending_refresh_role_button"))
+    composeTestRule.onNodeWithTag("pending_refresh_role_button").performClick()
+    assertTrue(refreshed)
   }
 }

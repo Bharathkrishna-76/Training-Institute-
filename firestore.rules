@@ -307,9 +307,13 @@ service cloud.firestore {
                          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt'])) ||
                          (isOwner(userId) &&
                           (
-                            (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
-                            (incoming().role == 'STAFF' && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
-                            (incoming().role == 'STUDENT' && !isSuperAdmin() && !isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+                            !('email' in incoming().diff(existing()).affectedKeys()) ||
+                            (hasVerifiedEmail() && incoming().email == userEmailLower())
+                          ) &&
+                          (
+                            (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])) ||
+                            (incoming().role == 'STAFF' && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt'])) ||
+                            (incoming().role == 'STUDENT' && !isSuperAdmin() && !isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt']))
                           ))
                        );
 

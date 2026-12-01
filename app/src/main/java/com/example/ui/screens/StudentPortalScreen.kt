@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +89,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -243,6 +245,7 @@ fun StudentPortalScreen(
   val materialOpenState by viewModel.materialOpenState.collectAsStateWithLifecycle()
   val examSessionState by viewModel.examSessionState.collectAsStateWithLifecycle()
   val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
+  val isRefreshingEnrollment by viewModel.isRefreshingEnrollment.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showUpdateDialog by remember { mutableStateOf(false) }
@@ -287,11 +290,17 @@ fun StudentPortalScreen(
     }
   }
 
+  val latestStudentRecord by rememberUpdatedState(studentRecord)
+  val latestOnRefreshRole by rememberUpdatedState(onRefreshRole)
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAppUpdatesSilently(context)
+        if (latestStudentRecord == null) {
+          latestOnRefreshRole()
+          viewModel.refreshEnrollmentFromServer()
+        }
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -414,6 +423,9 @@ fun StudentPortalScreen(
   BackHandler(enabled = drawerState.isOpen) {
     coroutineScope.launch { drawerState.close() }
   }
+  BackHandler(enabled = selectedCourse == null && !drawerState.isOpen && selectedTab != 0) {
+    selectedTab = 0
+  }
   val closeAndRun: (() -> Unit) -> Unit = { action ->
     coroutineScope.launch {
       drawerState.close()
@@ -426,6 +438,7 @@ fun StudentPortalScreen(
     enrolledCourses.size,
     hasTestAccess,
     quickFocusSessions,
+    isUpdateAvailable,
     tokens,
   ) {
     buildList {
@@ -481,9 +494,10 @@ fun StudentPortalScreen(
           items = listOf(
             PortalDrawerEntry(
               id = "stu_sb_profile",
-              label = "Profile & License",
+              label = "Profile & Check Update",
               icon = Icons.Filled.Person,
               selected = selectedTab == 1,
+              badgeText = if (isUpdateAvailable) "New" else null,
               testTag = "sidebar_item_profile",
               onClick = { closeAndRun { selectedTab = 1 } },
             ),
@@ -559,7 +573,11 @@ fun StudentPortalScreen(
               title = {
                 Column {
                   Text(
-                    text = selectedCourse?.title ?: "Learning Portal",
+                    text = selectedCourse?.title ?: when (selectedTab) {
+                      1 -> "Profile"
+                      2 -> "Online Exams"
+                      else -> "Learning Portal"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -600,14 +618,20 @@ fun StudentPortalScreen(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(2.dp))
+                val isProfileActive = selectedTab == 1
                 IconButton(
-                  onClick = onSignOut,
-                  modifier = Modifier.testTag("student_sign_out_button"),
+                  onClick = { selectedTab = 1 },
+                  modifier = Modifier.testTag("student_tab_profile"),
                 ) {
                   Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = stringResource(R.string.sign_out),
+                    imageVector = if (isProfileActive) Icons.Filled.Person else Icons.Outlined.Person,
+                    contentDescription = "My Profile & Check Update",
+                    tint = when {
+                      isUpdateAvailable -> tokens.successText
+                      isProfileActive -> tokens.primaryAccent
+                      else -> MaterialTheme.colorScheme.onSurface
+                    },
                   )
                 }
               },
@@ -617,44 +641,82 @@ fun StudentPortalScreen(
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
-            val leftItems = listOf(
-              PortalCurvedNavItem(
-                index = 0,
-                label = "Learn",
-                selectedIcon = Icons.Filled.MenuBook,
-                unselectedIcon = Icons.Outlined.MenuBook,
-                contentDescription = "My Courses & Study Notes",
-                testTag = "student_tab_courses",
+            if (hasTestAccess) {
+              val leftItems = listOf(
+                PortalCurvedNavItem(
+                  index = 0,
+                  label = "Learn",
+                  selectedIcon = Icons.Filled.MenuBook,
+                  unselectedIcon = Icons.Outlined.MenuBook,
+                  contentDescription = "My Courses & Study Notes",
+                  testTag = "student_tab_courses",
+                )
               )
-            )
-            val rightItems = listOf(
-              PortalCurvedNavItem(
-                index = 1,
-                label = "Account",
-                selectedIcon = Icons.Filled.Person,
-                unselectedIcon = Icons.Outlined.Person,
-                contentDescription = "My Profile & App Updates",
-                testTag = "student_tab_profile",
+              val rightItems = listOf(
+                PortalCurvedNavItem(
+                  index = 99,
+                  label = "Focus",
+                  selectedIcon = Icons.Filled.Timer,
+                  unselectedIcon = Icons.Outlined.Timer,
+                  contentDescription = "Study Focus Timer",
+                  testTag = "student_tab_focus",
+                )
               )
-            )
-            PortalCurvedBottomNavBar(
-              leftItems = leftItems,
-              rightItems = rightItems,
-              selectedIndex = selectedTab,
-              onSelect = { selectedTab = it },
-              centerIcon = if (hasTestAccess) Icons.Filled.Quiz else Icons.Filled.Timer,
-              centerContentDescription = if (hasTestAccess) "Practice & Final Online Exams" else "Study Focus Timer",
-              centerTag = if (hasTestAccess) "student_tab_tests" else "student_center_focus_fab",
-              onCenterClick = {
-                if (hasTestAccess) {
-                  selectedTab = 2
-                } else {
-                  showGlobalFocusTimer = true
-                }
-              },
-              centerSelected = if (hasTestAccess) selectedTab == 2 else showGlobalFocusTimer,
-              centerLabel = if (hasTestAccess) "Exams" else "Focus",
-            )
+              PortalCurvedBottomNavBar(
+                leftItems = leftItems,
+                rightItems = rightItems,
+                selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
+                onSelect = { idx ->
+                  if (idx == 99) {
+                    showGlobalFocusTimer = true
+                  } else {
+                    selectedTab = idx
+                  }
+                },
+                centerIcon = Icons.Filled.Quiz,
+                centerContentDescription = "Practice & Final Online Exams",
+                centerTag = "student_tab_tests",
+                onCenterClick = { selectedTab = 2 },
+                centerSelected = selectedTab == 2,
+                centerLabel = "Exams",
+              )
+            } else {
+              PortalFloatingDock {
+                val navItemColors = NavigationBarItemDefaults.colors(
+                  selectedIconColor = tokens.primaryAccent,
+                  selectedTextColor = tokens.primaryAccent,
+                  indicatorColor = tokens.primaryAccent.copy(alpha = if (tokens.isDark) 0.22f else 0.12f),
+                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                NavigationBarItem(
+                  selected = selectedTab == 0 && !showGlobalFocusTimer,
+                  onClick = { selectedTab = 0 },
+                  colors = navItemColors,
+                  icon = {
+                    Icon(
+                      imageVector = if (selectedTab == 0 && !showGlobalFocusTimer) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                      contentDescription = "My Courses & Study Notes",
+                    )
+                  },
+                  label = { Text("Learn", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  modifier = Modifier.testTag("student_tab_courses"),
+                )
+                NavigationBarItem(
+                  selected = showGlobalFocusTimer,
+                  onClick = { showGlobalFocusTimer = true },
+                  colors = navItemColors,
+                  icon = {
+                    Icon(
+                      imageVector = if (showGlobalFocusTimer) Icons.Filled.Timer else Icons.Outlined.Timer,
+                      contentDescription = "Study Focus Timer",
+                    )
+                  },
+                  label = { Text("Focus", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  modifier = Modifier.testTag("student_center_focus_fab"),
+                )
+              }
+            }
           }
         },
       ) { innerPadding ->
@@ -812,7 +874,15 @@ fun StudentPortalScreen(
                       coursesState = enrolledCoursesState,
                       onCourseClick = { course -> viewModel.selectCourse(course.id) },
                       onNavigateToTab = { selectedTab = it },
-                      onRefreshRole = onRefreshRole,
+                      isRefreshingAccess = isRefreshingEnrollment,
+                      onRefreshRole = {
+                        onRefreshRole()
+                        viewModel.refreshEnrollmentFromServer { _, message ->
+                          coroutineScope.launch {
+                            snackbarHostState.showSnackbar(message)
+                          }
+                        }
+                      },
                     )
                     2 -> {
                       val activeStudent = studentRecord
@@ -832,6 +902,15 @@ fun StudentPortalScreen(
                       assignedCourseCount = enrolledCourses.size,
                       appUpdateRelease = appUpdateRelease,
                       isCheckingUpdates = isCheckingUpdates,
+                      isRefreshingAccess = isRefreshingEnrollment,
+                      onRefreshRole = {
+                        onRefreshRole()
+                        viewModel.refreshEnrollmentFromServer { _, message ->
+                          coroutineScope.launch {
+                            snackbarHostState.showSnackbar(message)
+                          }
+                        }
+                      },
                       onInstallUpdate = { _ ->
                         autoStartUpdateDownload = true
                         showUpdateDialog = true
@@ -1888,6 +1967,7 @@ internal fun StudentCoursesTab(
   coursesState: UiState<List<Course>>,
   onCourseClick: (Course) -> Unit,
   onNavigateToTab: (Int) -> Unit = {},
+  isRefreshingAccess: Boolean = false,
   onRefreshRole: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -2030,6 +2110,7 @@ internal fun StudentCoursesTab(
             item {
               PendingEnrollmentCard(
                 email = profile.email,
+                isRefreshing = isRefreshingAccess,
                 onRefreshRole = onRefreshRole,
               )
             }
@@ -2406,6 +2487,7 @@ private fun StudentLicenseCard(student: StudentRecord) {
 @Composable
 private fun PendingEnrollmentCard(
   email: String,
+  isRefreshing: Boolean = false,
   onRefreshRole: () -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
@@ -2429,17 +2511,27 @@ private fun PendingEnrollmentCard(
       )
       OutlinedButton(
         onClick = onRefreshRole,
+        enabled = !isRefreshing,
         modifier = Modifier
           .minimumInteractiveComponentSize()
           .testTag("pending_refresh_role_button"),
       ) {
-        Icon(
-          imageVector = Icons.Filled.Replay,
-          contentDescription = null,
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text("Refresh Access")
+        if (isRefreshing) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("Checking Access...")
+        } else {
+          Icon(
+            imageVector = Icons.Filled.Replay,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(Modifier.width(6.dp))
+          Text("Refresh Access")
+        }
       }
     }
   }
@@ -2452,6 +2544,8 @@ private fun StudentProfileTab(
   assignedCourseCount: Int,
   appUpdateRelease: AppUpdateRelease? = null,
   isCheckingUpdates: Boolean = false,
+  isRefreshingAccess: Boolean = false,
+  onRefreshRole: () -> Unit = {},
   onInstallUpdate: (String) -> Unit = {},
   onCheckUpdates: () -> Unit = {},
   onSignOut: () -> Unit,
@@ -2531,43 +2625,53 @@ private fun StudentProfileTab(
       }
     }
 
-    if (studentRecord != null && (selectedProfileCategory == "all" || selectedProfileCategory == "academic")) {
-      item {
-        OutlinedEditorialCard(
-          modifier = Modifier.fillMaxWidth(),
-          accentColor = tokens.primaryAccent,
-        ) {
-          Column(modifier = Modifier.padding(16.dp)) {
-            ProfileDetailRow(
-              icon = Icons.Filled.Badge,
-              label = "Enrollment Number",
-              value = studentRecord.enrollmentNumber,
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-            ProfileDetailRow(
-              icon = Icons.Filled.Schedule,
-              label = "Batch",
-              value = studentRecord.batchName.ifBlank { "General Batch" },
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-            ProfileDetailRow(
-              icon = Icons.Filled.Phone,
-              label = "Phone",
-              value = studentRecord.phone.ifBlank { "Not provided" },
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-            ProfileDetailRow(
-              icon = Icons.Filled.MenuBook,
-              label = "Assigned Courses",
-              value = "$assignedCourseCount course(s)",
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-            ProfileDetailRow(
-              icon = Icons.Filled.CalendarMonth,
-              label = "License Expiry Date",
-              value = PortalFormatters.formatDate(studentRecord.licenseExpiryMillis),
-            )
+    if (selectedProfileCategory == "all" || selectedProfileCategory == "academic") {
+      if (studentRecord != null) {
+        item {
+          OutlinedEditorialCard(
+            modifier = Modifier.fillMaxWidth(),
+            accentColor = tokens.primaryAccent,
+          ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+              ProfileDetailRow(
+                icon = Icons.Filled.Badge,
+                label = "Enrollment Number",
+                value = studentRecord.enrollmentNumber,
+              )
+              HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+              ProfileDetailRow(
+                icon = Icons.Filled.Schedule,
+                label = "Batch",
+                value = studentRecord.batchName.ifBlank { "General Batch" },
+              )
+              HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+              ProfileDetailRow(
+                icon = Icons.Filled.Phone,
+                label = "Phone",
+                value = studentRecord.phone.ifBlank { "Not provided" },
+              )
+              HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+              ProfileDetailRow(
+                icon = Icons.Filled.MenuBook,
+                label = "Assigned Courses",
+                value = "$assignedCourseCount course(s)",
+              )
+              HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+              ProfileDetailRow(
+                icon = Icons.Filled.CalendarMonth,
+                label = "License Expiry Date",
+                value = PortalFormatters.formatDate(studentRecord.licenseExpiryMillis),
+              )
+            }
           }
+        }
+      } else {
+        item {
+          PendingEnrollmentCard(
+            email = profile.email,
+            isRefreshing = isRefreshingAccess,
+            onRefreshRole = onRefreshRole,
+          )
         }
       }
     }

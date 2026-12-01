@@ -213,21 +213,24 @@ private fun AppContent(
               )
             }
             UserRole.STUDENT -> {
+              val resolvedStudentEmail = PortalRepository.normalizeEmail(
+                state.user.email?.takeIf { it.isNotBlank() } ?: state.profile.email
+              )
               val studentViewModel: StudentPortalViewModel = viewModel(
-                key = "student_${state.user.uid}",
+                key = "student_${state.user.uid}_$resolvedStudentEmail",
                 factory = androidx.lifecycle.viewmodel.viewModelFactory {
                   addInitializer(StudentPortalViewModel::class) {
                     StudentPortalViewModel(
                       portalRepository = PortalRepository(appContext),
                       driveRepository = GoogleDriveRepository(),
-                      studentEmail = state.profile.email,
+                      studentEmail = resolvedStudentEmail,
                       studentDisplayName = state.profile.displayName,
                     )
                   }
                 }
               )
               StudentPortalScreen(
-                profile = state.profile,
+                profile = state.profile.copy(email = resolvedStudentEmail.ifBlank { state.profile.email }),
                 viewModel = studentViewModel,
                 themePreference = themePreference,
                 openUpdateRequestId = openUpdateRequestId,

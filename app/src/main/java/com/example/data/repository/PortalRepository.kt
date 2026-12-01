@@ -55,24 +55,108 @@ class PortalRepository(
 
   fun observeMyStudentRecord(email: String): Flow<StudentRecord?> = flow {
     val uid = requireUserId()
-    val emailLower = email.trim().lowercase()
+    val emailLower = normalizeEmail(email)
     require(emailLower.isNotBlank()) { "Student email must not be blank" }
     val path = "students"
-    emitAll(
-      db.collection(path)
-        .whereEqualTo("email", emailLower)
-        .snapshots()
-        .map { snapshot ->
-          snapshot.toObjects(
+    val directDocId = "stu_${emailToKey(emailLower)}"
+
+    val directFlow = db.collection(path)
+      .document(directDocId)
+      .snapshots()
+      .map { snapshot ->
+        if (snapshot.exists()) {
+          snapshot.toObject(
             StudentRecord::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-          ).firstOrNull()
+          )
+        } else {
+          null
         }
-        .catch { error ->
-          logStreamError(error, OperationType.LIST, path, uid)
-          throw error
+      }
+      .catch { error ->
+        logStreamError(error, OperationType.GET, "$path/$directDocId", uid)
+        emit(null)
+      }
+
+    val queryFlow = db.collection(path)
+      .whereEqualTo("email", emailLower)
+      .snapshots()
+      .map { snapshot ->
+        snapshot.toObjects(
+          StudentRecord::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        ).sortedByDescending { it.active }.firstOrNull()
+      }
+      .catch { error ->
+        logStreamError(error, OperationType.LIST, path, uid)
+        throw error
+      }
+
+    emitAll(
+      kotlinx.coroutines.flow.combine(directFlow, queryFlow) { direct, queried ->
+        when {
+          direct != null && direct.active -> direct
+          queried != null && queried.active -> queried
+          direct != null -> direct
+          else -> queried
         }
+      }
     )
+  }
+
+  suspend fun fetchMyStudentRecordFromServer(email: String): Result<StudentRecord?> {
+    val emailLower = normalizeEmail(email)
+    if (emailLower.isBlank()) return Result.success(null)
+    val path = "students"
+    val directDocId = "stu_${emailToKey(emailLower)}"
+    return try {
+      requireUserId()
+      val directSnap = try {
+        db.collection(path).document(directDocId).get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        null
+      }
+      val directRecord = directSnap?.takeIf { it.exists() }?.toObject(
+        StudentRecord::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      )
+      if (directRecord != null && directRecord.active) {
+        return Result.success(directRecord)
+      }
+
+      val querySnap = try {
+        db.collection(path)
+          .whereEqualTo("email", emailLower)
+          .get(Source.SERVER)
+          .await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        db.collection(path)
+          .whereEqualTo("email", emailLower)
+          .get()
+          .await()
+      }
+      val queriedRecord = querySnap.toObjects(
+        StudentRecord::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      ).sortedByDescending { it.active }.firstOrNull()
+
+      Result.success(
+        when {
+          queriedRecord != null && queriedRecord.active -> queriedRecord
+          directRecord != null -> directRecord
+          else -> queriedRecord
+        }
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, path)
+      Result.failure(e)
+    }
   }
 
   suspend fun completeFirstTimeProfileSetup(
@@ -131,7 +215,7 @@ class PortalRepository(
 
   fun observeEnrolledCourses(email: String): Flow<List<Course>> = flow {
     val uid = requireUserId()
-    val emailLower = email.trim().lowercase()
+    val emailLower = normalizeEmail(email)
     require(emailLower.isNotBlank()) { "Student email must not be blank" }
     val path = "courses"
     emitAll(
@@ -156,7 +240,7 @@ class PortalRepository(
     email: String,
   ): Flow<List<CourseMaterial>> = flow {
     val uid = requireUserId()
-    val emailLower = email.trim().lowercase()
+    val emailLower = normalizeEmail(email)
     require(courseId.isNotBlank() && emailLower.isNotBlank()) { "Course ID and email required" }
     val path = "courses/$courseId/materials"
     emitAll(
@@ -184,7 +268,7 @@ class PortalRepository(
     val path = "test_questions"
     return try {
       requireUserId()
-      val emailLower = studentEmail.trim().lowercase()
+      val emailLower = normalizeEmail(studentEmail)
       val snap = db.collection(path)
         .whereArrayContains("enrolledEmails", emailLower)
         .get()
@@ -1045,7 +1129,7 @@ class PortalRepository(
     designation: String,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = email.trim().lowercase()
+    val cleanEmail = normalizeEmail(email)
     val cleanDept = department.trim()
     val cleanDesig = designation.trim()
 
@@ -1256,7 +1340,7 @@ class PortalRepository(
     active: Boolean = true,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = email.trim().lowercase()
+    val cleanEmail = normalizeEmail(email)
     val cleanPhone = phone.trim()
     val cleanBatch = batchName.trim()
     val cleanEnroll = enrollmentNumber.trim()
@@ -1274,42 +1358,98 @@ class PortalRepository(
       return Result.failure(IllegalArgumentException("Invalid license expiry date"))
     }
 
-    val docRef = db.collection("students").document()
+    val deterministicId = "stu_${emailToKey(cleanEmail)}"
+    var targetPath = "students/$deterministicId"
     return try {
       requireUserId()
       val uniqueCourseIds = assignedCourseIds.distinct().take(50)
-      val payload = mapOf(
-        "fullName" to cleanName,
-        "email" to cleanEmail,
-        "phone" to cleanPhone.take(30),
-        "batchName" to cleanBatch.take(60),
-        "enrollmentNumber" to cleanEnroll,
-        "assignedCourseIds" to uniqueCourseIds,
-        "licenseExpiryMillis" to licenseExpiryMillis,
-        "active" to active,
-        "profileCompleted" to false,
-        "practiceTestEnabled" to false,
-        "finalTestEnabled" to false,
-        "practiceQuestionLimit" to 0,
-        "practiceTimeLimitMinutes" to 0,
-        "finalQuestionLimit" to 0,
-        "finalTimeLimitMinutes" to 0,
-        "passingScorePercent" to 60,
-        "practiceAllowMultiple" to false,
-        "practiceAttemptsUsed" to 0,
-        "finalAttemptsUsed" to 0,
-        "reexamEnabled" to false,
-        "reexamAttemptsUsed" to 0,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
 
-      val batch = db.batch()
-      batch.set(docRef, payload)
-      for (courseId in uniqueCourseIds) {
-        addEmailToCourseBatch(batch, courseId, cleanEmail)
+      // Check if a student doc for this email already exists (deterministic or legacy random ID)
+      val directRef = db.collection("students").document(deterministicId)
+      val directSnap = try {
+        directRef.get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        directRef.get().await()
       }
-      batch.commit().await()
+      val existingByQuery = if (!directSnap.exists()) {
+        try {
+          db.collection("students")
+            .whereEqualTo("email", cleanEmail)
+            .limit(1)
+            .get(Source.SERVER)
+            .await()
+            .documents
+            .firstOrNull()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          null
+        }
+      } else {
+        null
+      }
+
+      val existingDoc = if (directSnap.exists()) directSnap else existingByQuery
+      val docRef = existingDoc?.reference ?: directRef
+      targetPath = docRef.path
+
+      val oldCourses = (existingDoc?.get("assignedCourseIds") as? List<*>)
+        ?.filterIsInstance<String>()
+        ?.distinct()
+        .orEmpty()
+
+      if (existingDoc != null && existingDoc.exists()) {
+        docRef.update(
+          mapOf(
+            "fullName" to cleanName,
+            "email" to cleanEmail,
+            "phone" to cleanPhone.take(30),
+            "batchName" to cleanBatch.take(60),
+            "enrollmentNumber" to cleanEnroll,
+            "assignedCourseIds" to uniqueCourseIds,
+            "licenseExpiryMillis" to licenseExpiryMillis,
+            "active" to active,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } else {
+        val payload = mapOf(
+          "fullName" to cleanName,
+          "email" to cleanEmail,
+          "phone" to cleanPhone.take(30),
+          "batchName" to cleanBatch.take(60),
+          "enrollmentNumber" to cleanEnroll,
+          "assignedCourseIds" to uniqueCourseIds,
+          "licenseExpiryMillis" to licenseExpiryMillis,
+          "active" to active,
+          "profileCompleted" to false,
+          "practiceTestEnabled" to false,
+          "finalTestEnabled" to false,
+          "practiceQuestionLimit" to 0,
+          "practiceTimeLimitMinutes" to 0,
+          "finalQuestionLimit" to 0,
+          "finalTimeLimitMinutes" to 0,
+          "passingScorePercent" to 60,
+          "practiceAllowMultiple" to false,
+          "practiceAttemptsUsed" to 0,
+          "finalAttemptsUsed" to 0,
+          "reexamEnabled" to false,
+          "reexamAttemptsUsed" to 0,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+      }
+
+      // Sync course/material/question enrolledEmails AFTER student doc is persisted, in safe 400-op chunks
+      val removedCourses = oldCourses.filterNot { it in uniqueCourseIds }
+      syncEmailToCoursesSafe(
+        addedCourseIds = uniqueCourseIds,
+        removedCourseIds = removedCourses,
+        emailLower = cleanEmail,
+      )
 
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
@@ -1323,7 +1463,7 @@ class PortalRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      handleFirestoreError(e, OperationType.CREATE, targetPath)
       Result.failure(e)
     }
   }
@@ -1340,8 +1480,8 @@ class PortalRepository(
     active: Boolean,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = email.trim().lowercase()
-    val oldEmail = existingStudent.email.trim().lowercase()
+    val cleanEmail = normalizeEmail(email)
+    val oldEmail = normalizeEmail(existingStudent.email)
 
     if (cleanName.length !in 2..100) {
       return Result.failure(IllegalArgumentException("Name must be 2 to 100 characters"))
@@ -1357,41 +1497,45 @@ class PortalRepository(
       val newCourses = assignedCourseIds.distinct().take(50)
       val oldCourses = existingStudent.assignedCourseIds.distinct()
 
-      val batch = db.batch()
-      batch.update(
-        db.collection("students").document(existingStudent.id),
-        mapOf(
-          "fullName" to cleanName,
-          "email" to cleanEmail,
-          "phone" to phone.trim().take(30),
-          "batchName" to batchName.trim().take(60),
-          "enrollmentNumber" to enrollmentNumber.trim().take(40),
-          "assignedCourseIds" to newCourses,
-          "licenseExpiryMillis" to licenseExpiryMillis.coerceAtLeast(0L),
-          "active" to active,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
+      db.collection("students").document(existingStudent.id)
+        .update(
+          mapOf(
+            "fullName" to cleanName,
+            "email" to cleanEmail,
+            "phone" to phone.trim().take(30),
+            "batchName" to batchName.trim().take(60),
+            "enrollmentNumber" to enrollmentNumber.trim().take(40),
+            "assignedCourseIds" to newCourses,
+            "licenseExpiryMillis" to licenseExpiryMillis.coerceAtLeast(0L),
+            "active" to active,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        .await()
 
       if (oldEmail != cleanEmail) {
-        for (courseId in oldCourses) {
-          removeEmailFromCourseBatch(batch, courseId, oldEmail)
+        if (oldEmail.isNotBlank()) {
+          syncEmailToCoursesSafe(
+            addedCourseIds = emptyList(),
+            removedCourseIds = oldCourses,
+            emailLower = oldEmail,
+          )
         }
-        for (courseId in newCourses) {
-          addEmailToCourseBatch(batch, courseId, cleanEmail)
-        }
+        syncEmailToCoursesSafe(
+          addedCourseIds = newCourses,
+          removedCourseIds = emptyList(),
+          emailLower = cleanEmail,
+        )
       } else {
         val removedCourses = oldCourses.filterNot { it in newCourses }
         val addedCourses = newCourses.filterNot { it in oldCourses }
-        for (courseId in removedCourses) {
-          removeEmailFromCourseBatch(batch, courseId, cleanEmail)
-        }
-        for (courseId in addedCourses) {
-          addEmailToCourseBatch(batch, courseId, cleanEmail)
-        }
+        syncEmailToCoursesSafe(
+          addedCourseIds = addedCourses,
+          removedCourseIds = removedCourses,
+          emailLower = cleanEmail,
+        )
       }
 
-      batch.commit().await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1693,40 +1837,85 @@ class PortalRepository(
 
   // --- DENORMALIZED ACCESS SYNC HELPERS ---
 
-  private suspend fun addEmailToCourseBatch(
-    batch: WriteBatch,
-    courseId: String,
+  private suspend fun syncEmailToCoursesSafe(
+    addedCourseIds: List<String>,
+    removedCourseIds: List<String>,
     emailLower: String,
   ) {
-    val courseRef = db.collection("courses").document(courseId)
-    val courseSnap = courseRef.get().await()
-    if (!courseSnap.exists()) return
-    batch.update(
-      courseRef,
-      mapOf(
-        "enrolledEmails" to FieldValue.arrayUnion(emailLower),
-        "updatedAt" to FieldValue.serverTimestamp(),
-      ),
-    )
-    val materials = courseRef.collection("materials").get().await()
-    for (mat in materials.documents) {
-      batch.update(
-        mat.reference,
-        mapOf(
-          "enrolledEmails" to FieldValue.arrayUnion(emailLower),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
+    if (emailLower.isBlank()) return
+    val ops = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+
+    for (courseId in addedCourseIds.distinct()) {
+      collectCourseEmailOps(courseId, emailLower, add = true, outOps = ops)
     }
-    val questions = db.collection("test_questions").whereEqualTo("courseId", courseId).get().await()
-    for (qDoc in questions.documents) {
-      batch.update(
-        qDoc.reference,
-        mapOf(
-          "enrolledEmails" to FieldValue.arrayUnion(emailLower),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
+    for (courseId in removedCourseIds.distinct()) {
+      collectCourseEmailOps(courseId, emailLower, add = false, outOps = ops)
+    }
+
+    ops.chunked(400).forEach { chunk ->
+      try {
+        val batch = db.batch()
+        chunk.forEach { (ref, payload) -> batch.update(ref, payload) }
+        batch.commit().await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        // Fallback per-document update so one legacy/invalid material or question never blocks course enrollment
+        for ((ref, payload) in chunk) {
+          try {
+            ref.update(payload).await()
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (docErr: Exception) {
+            handleFirestoreError(docErr, OperationType.UPDATE, ref.path)
+          }
+        }
+      }
+    }
+  }
+
+  private suspend fun collectCourseEmailOps(
+    courseId: String,
+    emailLower: String,
+    add: Boolean,
+    outOps: MutableList<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>,
+  ) {
+    val fieldOp = if (add) FieldValue.arrayUnion(emailLower) else FieldValue.arrayRemove(emailLower)
+    val updateMap = mapOf(
+      "enrolledEmails" to fieldOp,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    val courseRef = db.collection("courses").document(courseId)
+    val courseSnap = try {
+      courseRef.get().await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return
+    }
+    if (!courseSnap.exists()) return
+    outOps.add(courseRef to updateMap)
+
+    val materials = try {
+      courseRef.collection("materials").get().await().documents
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+    for (mat in materials) {
+      outOps.add(mat.reference to updateMap)
+    }
+
+    val questions = try {
+      db.collection("test_questions").whereEqualTo("courseId", courseId).get().await().documents
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+    for (qDoc in questions) {
+      outOps.add(qDoc.reference to updateMap)
     }
   }
 
@@ -1920,7 +2109,10 @@ class PortalRepository(
   }
 
   companion object {
+    fun normalizeEmail(email: String): String =
+      email.replace(Regex("[\\s\\u00A0\\u200B-\\u200D\\uFEFF]"), "").lowercase()
+
     fun emailToKey(email: String): String =
-      email.trim().lowercase().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+      normalizeEmail(email).replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
   }
 }

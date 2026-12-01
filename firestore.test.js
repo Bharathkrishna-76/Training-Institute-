@@ -948,4 +948,131 @@ test("Bootstrapped student digital.mittraining@gmail.com can self-provision safe
   );
 });
 
+test("Super Admin adds a new Staff member who previously signed in as STUDENT — Staff promotes role and accesses portal immediately", async () => {
+  const admin = superAdminDb();
+  const newStaffUid = "new_faculty_uid_777";
+  const newStaffEmail = "new.faculty2026@gmail.com";
+  const newStaffDocId = "new_faculty2026_gmail_com";
+  const newStaff = studentDb(newStaffUid, newStaffEmail, true);
+  const past = new Date(Date.now() - 5000);
+
+  // 1. User signs in before being added -> starts as STUDENT with mixed-case email
+  await assertSucceeds(
+    newStaff.collection("users").doc(newStaffUid).set({
+      uid: newStaffUid,
+      displayName: "New Faculty",
+      email: "New.Faculty2026@gmail.com",
+      role: "STUDENT",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  // Before being added as Staff, cannot list all students
+  await assertFails(newStaff.collection("students").get());
+
+  // 2. Super Admin adds them as Staff
+  await assertSucceeds(
+    admin.collection("staff").doc(newStaffDocId).set({
+      fullName: "New Faculty",
+      email: newStaffEmail,
+      department: "Computer Science",
+      designation: "Faculty Instructor",
+      active: true,
+      createdBy: SUPER_ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 3. Newly added Staff reads own staff doc via get AND list, promotes users/{uid} to STAFF, normalizes email, and accesses portal
+  await assertSucceeds(newStaff.collection("staff").doc(newStaffDocId).get());
+  await assertSucceeds(
+    newStaff.collection("staff").where("email", "==", newStaffEmail).get()
+  );
+  await assertSucceeds(
+    newStaff.collection("users").doc(newStaffUid).update({
+      role: "STAFF",
+      email: newStaffEmail,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(newStaff.collection("students").get());
+  await assertSucceeds(newStaff.collection("courses").get());
+  await assertSucceeds(newStaff.collection("test_questions").get());
+  await assertSucceeds(newStaff.collection("test_results").get());
+});
+
+test("Super Admin adds a new Student with deterministic ID and course enrollment — Student accesses record, courses, and completes setup", async () => {
+  const admin = superAdminDb();
+  const newStuUid = "new_student_uid_888";
+  const newStuEmail = "learner.2026@gmail.com";
+  const newStuDocId = "stu_learner_2026_gmail_com";
+  const newStu = studentDb(newStuUid, newStuEmail, true);
+  const past = new Date(Date.now() - 5000);
+  const futureExpiry = Date.now() + 90 * 24 * 60 * 60 * 1000;
+
+  // Super Admin creates course and enrolls student
+  await assertSucceeds(
+    admin.collection("courses").doc("course_kt").set({
+      title: "Kotlin Fundamentals",
+      code: "KT-101",
+      category: "Mobile",
+      instructor: "Prof. Rao",
+      description: "Core Kotlin",
+      enrolledEmails: [newStuEmail],
+      materialCount: 0,
+      practiceQuestionCount: 0,
+      finalQuestionCount: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    admin.collection("students").doc(newStuDocId).set({
+      fullName: "Learner 2026",
+      email: newStuEmail,
+      phone: "",
+      batchName: "Morning Batch",
+      enrollmentNumber: "CI-2026-888",
+      assignedCourseIds: ["course_kt"],
+      licenseExpiryMillis: futureExpiry,
+      active: true,
+      profileCompleted: false,
+      practiceTestEnabled: false,
+      finalTestEnabled: false,
+      practiceQuestionLimit: 0,
+      practiceTimeLimitMinutes: 0,
+      finalQuestionLimit: 0,
+      finalTimeLimitMinutes: 0,
+      passingScorePercent: 60,
+      practiceAllowMultiple: false,
+      practiceAttemptsUsed: 0,
+      finalAttemptsUsed: 0,
+      reexamEnabled: false,
+      reexamAttemptsUsed: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Student reads own record via direct get AND email list query, reads enrolled course, and completes 1st-time setup
+  await assertSucceeds(newStu.collection("students").doc(newStuDocId).get());
+  await assertSucceeds(
+    newStu.collection("students").where("email", "==", newStuEmail).get()
+  );
+  await assertSucceeds(
+    newStu.collection("courses").where("enrolledEmails", "array-contains", newStuEmail).get()
+  );
+  await assertSucceeds(
+    newStu.collection("students").doc(newStuDocId).update({
+      fullName: "Learner Updated",
+      phone: "9876543210",
+      profileCompleted: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+
 
