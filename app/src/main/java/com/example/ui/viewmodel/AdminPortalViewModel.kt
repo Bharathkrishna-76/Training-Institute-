@@ -170,11 +170,30 @@ class AdminPortalViewModel(
         initialValue = null,
       )
 
+  @Volatile
+  private var lastSilentUpdateCheckMillis: Long = 0L
+
   init {
+    refreshAppUpdatesSilently(force = true)
+    if (isSuperAdmin) {
+      viewModelScope.launch {
+        portalRepository.ensureBootstrappedDirectoryAccounts()
+      }
+    }
+  }
+
+  fun refreshAppUpdatesSilently(context: Context? = null, force: Boolean = false) {
+    val now = System.currentTimeMillis()
+    if (!force && now - lastSilentUpdateCheckMillis < SILENT_UPDATE_CHECK_COOLDOWN_MILLIS) return
+    lastSilentUpdateCheckMillis = now
+
     viewModelScope.launch {
       val firestoreRelease = portalRepository.fetchLatestAppUpdateFromServer().getOrNull()
-      val repoSlug = GitHubReleaseConfigStore.defaultRepoSlug()
+      val repoSlug = _githubRepoSlug.value
+        .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
+        .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
+
       val githubReleaseInfo = if (repoSlug.isNotBlank()) {
         GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = false).getOrNull()?.also { latest ->
           _githubRepoSlug.value = repoSlug
@@ -188,9 +207,11 @@ class AdminPortalViewModel(
       } else {
         null
       }
+
       val githubAppRelease = githubReleaseInfo
         ?.takeIf { it.hasInstallableApk }
         ?.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
+
       val bestRelease = when {
         firestoreRelease != null && githubAppRelease != null ->
           if (githubAppRelease.versionCode > firestoreRelease.versionCode) githubAppRelease else firestoreRelease
@@ -200,11 +221,6 @@ class AdminPortalViewModel(
       }
       if (bestRelease != null) {
         _manualAppUpdateOverride.value = bestRelease
-      }
-    }
-    if (isSuperAdmin) {
-      viewModelScope.launch {
-        portalRepository.ensureBootstrappedDirectoryAccounts()
       }
     }
   }
@@ -1254,5 +1270,6 @@ class AdminPortalViewModel(
   private companion object {
     const val TAG = "AdminPortalVM"
     const val STOP_TIMEOUT_MILLIS = 5000L
+    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 90_000L
   }
 }

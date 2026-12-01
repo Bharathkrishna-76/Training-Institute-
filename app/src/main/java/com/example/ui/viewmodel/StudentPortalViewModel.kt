@@ -146,12 +146,25 @@ class StudentPortalViewModel(
         initialValue = null,
       )
 
+  @Volatile
+  private var lastSilentUpdateCheckMillis: Long = 0L
+
   init {
+    refreshAppUpdatesSilently(force = true)
+  }
+
+  fun refreshAppUpdatesSilently(context: Context? = null, force: Boolean = false) {
+    val now = System.currentTimeMillis()
+    if (!force && now - lastSilentUpdateCheckMillis < SILENT_UPDATE_CHECK_COOLDOWN_MILLIS) return
+    lastSilentUpdateCheckMillis = now
+
     viewModelScope.launch {
       val firestoreRelease = portalRepository.fetchLatestAppUpdateFromServer().getOrNull()
-      val repoSlug = GitHubReleaseConfigStore.defaultRepoSlug()
-        .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
-      val githubRelease = if (repoSlug.isNotBlank()) {
+      val repoSlug = context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }?.takeIf { it.isNotBlank() }
+        ?: GitHubReleaseConfigStore.defaultRepoSlug().takeIf { it.isNotBlank() }
+        ?: AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty())
+
+      val githubRelease = if (!repoSlug.isNullOrBlank()) {
         GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = false).getOrNull()
           ?.takeIf { it.hasInstallableApk }
           ?.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
@@ -467,5 +480,6 @@ class StudentPortalViewModel(
   private companion object {
     const val TAG = "StudentPortalVM"
     const val STOP_TIMEOUT_MILLIS = 5000L
+    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 90_000L
   }
 }

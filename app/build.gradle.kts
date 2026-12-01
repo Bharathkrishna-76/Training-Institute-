@@ -18,7 +18,9 @@ android {
     targetSdk = 36
     versionCode = 5
     versionName = "5.0"
-    val githubReleaseRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim()
+    val githubReleaseRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
+      .trim()
+      .ifBlank { "Bharathkrishna-76/Training-Institute-" }
     buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${githubReleaseRepo.replace("\"", "")}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

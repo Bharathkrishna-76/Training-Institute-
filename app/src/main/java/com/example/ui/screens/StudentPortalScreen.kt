@@ -104,6 +104,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,8 +129,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.StudyPreferences
@@ -279,12 +284,27 @@ fun StudentPortalScreen(
     }
   }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAppUpdatesSilently(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
   LaunchedEffect(Unit) {
     AppUpdateNotificationHelper.ensureChannel(context)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       !AppUpdateNotificationHelper.hasNotificationPermission(context)
     ) {
       notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    while (true) {
+      delay(5 * 60_000L)
+      viewModel.refreshAppUpdatesSilently(context)
     }
   }
 
@@ -2551,7 +2571,7 @@ private fun StudentProfileTab(
             )
             if (hasUpdate && appUpdateRelease != null) {
               Text(
-                text = "New version v${appUpdateRelease.versionName} launched by Admin: ${appUpdateRelease.releaseTitle}",
+                text = "New version v${appUpdateRelease.versionName} available: ${appUpdateRelease.releaseTitle}",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.successText,
                 fontWeight = FontWeight.SemiBold,

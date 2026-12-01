@@ -1190,12 +1190,8 @@ class PortalScreensRobolectricTest {
     composeTestRule.onNodeWithTag("admin_subtab_sheet_updates").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("sync_google_sheet_button").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("admin_subtab_app_updates").fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodesWithTag("launch_app_update_button").fetchSemanticsNodes().size)
-
-    composeTestRule.onNodeWithTag("admin_subtab_app_updates").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("launch_app_update_button").assertIsDisplayed()
-    assertEquals(0, composeTestRule.onAllNodesWithTag("sync_google_sheet_button").fetchSemanticsNodes().size)
   }
 
   @Test

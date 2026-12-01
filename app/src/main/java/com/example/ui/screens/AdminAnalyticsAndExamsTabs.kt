@@ -1110,7 +1110,7 @@ fun AdminLogsAndSyncHubTab(
   onWorkflowCommandCopied: (String) -> Unit = {},
   initialSubTab: Int = 0,
 ) {
-  var selectedSubTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 2)) }
+  var selectedSubTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 1)) }
   val tokens = LocalPortalGlassTokens.current
 
   val metrics = currentPortalLayoutMetrics()
@@ -1118,7 +1118,6 @@ fun AdminLogsAndSyncHubTab(
     listOf(
       PortalCategoryTabItem("0", "Logs", Icons.Filled.History, testTag = "admin_subtab_activity_logs"),
       PortalCategoryTabItem("1", "Sheets", Icons.Filled.TableChart, testTag = "admin_subtab_sheet_updates"),
-      PortalCategoryTabItem("2", "Updates", Icons.Filled.SystemUpdate, testTag = "admin_subtab_app_updates"),
     )
   }
   Column(modifier = Modifier.fillMaxSize()) {
@@ -1130,13 +1129,13 @@ fun AdminLogsAndSyncHubTab(
       PortalCategoryTabStrip(
         tabs = hubTabs,
         selectedKey = selectedSubTab.toString(),
-        onSelect = { selectedSubTab = it.toIntOrNull() ?: 0 },
+        onSelect = { selectedSubTab = (it.toIntOrNull() ?: 0).coerceIn(0, 1) },
       )
     }
 
     when (selectedSubTab) {
       0 -> AdminActivityLogsTab(activityLogsState = activityLogsState)
-      1 -> AdminGoogleSheetTab(
+      else -> AdminGoogleSheetTab(
         isSuperAdmin = isSuperAdmin,
         syncedSheetUrl = syncedSheetUrl,
         syncedSheetAtMillis = syncedSheetAtMillis,
@@ -1153,30 +1152,6 @@ fun AdminLogsAndSyncHubTab(
         onPreviewUpdateAlert = onPreviewUpdateAlert,
         showUpdateSection = false,
         showSheetSection = true,
-      )
-      else -> AdminGoogleSheetTab(
-        isSuperAdmin = isSuperAdmin,
-        syncedSheetUrl = syncedSheetUrl,
-        syncedSheetAtMillis = syncedSheetAtMillis,
-        onSyncGoogleSheet = onSyncGoogleSheet,
-        onExportCsvSheet = onExportCsvSheet,
-        onOpenGoogleSheet = onOpenGoogleSheet,
-        appUpdateRelease = appUpdateRelease,
-        currentVersionCode = currentVersionCode,
-        currentVersionName = currentVersionName,
-        onLaunchAppUpdateClick = onLaunchAppUpdateClick,
-        onToggleAppUpdateActive = onToggleAppUpdateActive,
-        onInstallAppUpdate = onInstallAppUpdate,
-        onCheckAppUpdates = onCheckAppUpdates,
-        onPreviewUpdateAlert = onPreviewUpdateAlert,
-        githubRepoSlug = githubRepoSlug,
-        githubReleaseState = githubReleaseState,
-        onSyncGitHubRepo = onSyncGitHubRepo,
-        onBroadcastGitHubRelease = onBroadcastGitHubRelease,
-        onInstallGitHubRelease = onInstallGitHubRelease,
-        onWorkflowCommandCopied = onWorkflowCommandCopied,
-        showUpdateSection = true,
-        showSheetSection = false,
       )
     }
   }

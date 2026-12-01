@@ -109,6 +109,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -127,7 +128,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.Course
@@ -307,8 +312,23 @@ fun AdminPortalScreen(
     }
   }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAppUpdatesSilently(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
   LaunchedEffect(Unit) {
     viewModel.refreshSyncedSheetInfo(context)
+    while (true) {
+      delay(5 * 60_000L)
+      viewModel.refreshAppUpdatesSilently(context)
+    }
   }
 
   val driveConsentLauncher = rememberLauncherForActivityResult(
@@ -876,7 +896,7 @@ fun AdminPortalScreen(
         CategorizedOptionTile(
           item = CategorizedOptionItem(
             id = "qa_sync",
-            title = "Logs, Sheets & Updates",
+            title = "Logs & Sheets",
             icon = Icons.Filled.History,
             accentColor = tokens.amberAccent,
             testTag = "quick_action_sync_hub",
@@ -886,21 +906,6 @@ fun AdminPortalScreen(
             },
           ),
         )
-        if (isSuperAdmin) {
-          CategorizedOptionTile(
-            item = CategorizedOptionItem(
-              id = "qa_update",
-              title = "Launch App Update",
-              icon = Icons.Filled.RocketLaunch,
-              accentColor = tokens.tealAccent,
-              testTag = "quick_action_launch_update",
-              onClick = {
-                showQuickActionsSheet = false
-                showLaunchUpdateDialog = true
-              },
-            ),
-          )
-        }
       }
     }
   }
@@ -941,7 +946,7 @@ fun AdminPortalScreen(
           railLabel = "Logs & Sync",
           selectedIcon = Icons.Filled.History,
           unselectedIcon = Icons.Outlined.History,
-          contentDescription = "Logs, Sheets & Updates",
+          contentDescription = "Logs & Sheets",
           testTag = "admin_tab_sheet_sync",
         ),
         AdminRoleNavItem(
@@ -998,7 +1003,7 @@ fun AdminPortalScreen(
           railLabel = "Logs & Sync",
           selectedIcon = Icons.Filled.History,
           unselectedIcon = Icons.Outlined.History,
-          contentDescription = "Logs, Sheets & Updates",
+          contentDescription = "Logs & Sheets",
           testTag = "admin_tab_sheet_sync",
         ),
         AdminRoleNavItem(
@@ -1165,18 +1170,11 @@ fun AdminPortalScreen(
           items = listOf(
             PortalDrawerEntry(
               id = "sb_sync",
-              label = "Logs, Sheets & Updates",
+              label = "Logs & Sheets",
               icon = Icons.Filled.History,
               selected = selectedTab == 3,
               testTag = "sidebar_item_sync",
               onClick = { closeAndRun { selectedTab = 3 } },
-            ),
-            PortalDrawerEntry(
-              id = "sb_launch_update",
-              label = "Launch App Update",
-              icon = Icons.Filled.RocketLaunch,
-              testTag = "sidebar_item_launch_update",
-              onClick = { closeAndRun { showLaunchUpdateDialog = true } },
             ),
           ),
         ),
@@ -1284,7 +1282,7 @@ fun AdminPortalScreen(
             ),
             PortalDrawerEntry(
               id = "sb_sync",
-              label = "Logs, Sheets & Updates",
+              label = "Logs & Sheets",
               icon = Icons.Filled.History,
               selected = selectedTab == 3,
               accentColor = tokens.amberAccent,
@@ -1403,7 +1401,7 @@ fun AdminPortalScreen(
                   ) {
                     Icon(
                       imageVector = if (isSyncActive) Icons.Filled.History else Icons.Outlined.History,
-                      contentDescription = "Logs, Sheets & Updates",
+                      contentDescription = "Logs & Sheets",
                       tint = if (isSyncActive) tokens.amberAccent else MaterialTheme.colorScheme.onSurface,
                     )
                   }
