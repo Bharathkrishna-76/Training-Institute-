@@ -1063,17 +1063,38 @@ class PortalRepository(
     val docRef = db.collection("staff").document(staffDocId)
     return try {
       val uid = requireUserId()
-      val payload = mapOf(
-        "fullName" to cleanName,
-        "email" to cleanEmail,
-        "department" to cleanDept.take(80),
-        "designation" to cleanDesig.take(80),
-        "active" to true,
-        "createdBy" to uid,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
-      docRef.set(payload).await()
+      val existingSnap = try {
+        docRef.get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        docRef.get().await()
+      }
+
+      if (existingSnap.exists()) {
+        docRef.update(
+          mapOf(
+            "fullName" to cleanName,
+            "email" to cleanEmail,
+            "department" to cleanDept.take(80),
+            "designation" to cleanDesig.take(80),
+            "active" to true,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      } else {
+        val payload = mapOf(
+          "fullName" to cleanName,
+          "email" to cleanEmail,
+          "department" to cleanDept.take(80),
+          "designation" to cleanDesig.take(80),
+          "active" to true,
+          "createdBy" to uid,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        docRef.set(payload).await()
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
         actorName = auth.currentUser?.displayName ?: "Super Admin",
@@ -1087,6 +1108,102 @@ class PortalRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun ensureBootstrappedDirectoryAccounts(): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+
+      // 1. Ensure mitkolar23@gmail.com is registered in the Staff directory
+      val staffEmail = "mitkolar23@gmail.com"
+      val staffDocRef = db.collection("staff").document(emailToKey(staffEmail))
+      val staffSnap = try {
+        staffDocRef.get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        staffDocRef.get().await()
+      }
+      if (!staffSnap.exists()) {
+        staffDocRef.set(
+          mapOf(
+            "fullName" to "MIT Kolar Staff",
+            "email" to staffEmail,
+            "department" to "Academic Faculty",
+            "designation" to "Staff Instructor",
+            "active" to true,
+            "createdBy" to uid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+      }
+
+      // 2. Ensure digital.mittraining@gmail.com is registered as an active Student login
+      val studentEmail = "digital.mittraining@gmail.com"
+      val existingStudentQuery = try {
+        db.collection("students")
+          .whereEqualTo("email", studentEmail)
+          .limit(1)
+          .get(Source.SERVER)
+          .await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        db.collection("students")
+          .whereEqualTo("email", studentEmail)
+          .limit(1)
+          .get()
+          .await()
+      }
+      if (existingStudentQuery.isEmpty) {
+        val studentDocRef = db.collection("students").document("stu_${emailToKey(studentEmail)}")
+        val studentSnap = try {
+          studentDocRef.get(Source.SERVER).await()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          studentDocRef.get().await()
+        }
+        if (!studentSnap.exists()) {
+          val oneYearExpiryMillis = System.currentTimeMillis() + 365L * 24L * 60L * 60L * 1000L
+          studentDocRef.set(
+            mapOf(
+              "fullName" to "MIT Digital Training",
+              "email" to studentEmail,
+              "phone" to "",
+              "batchName" to "MIT Training Batch",
+              "enrollmentNumber" to "MIT-STU-001",
+              "assignedCourseIds" to emptyList<String>(),
+              "licenseExpiryMillis" to oneYearExpiryMillis,
+              "active" to true,
+              "profileCompleted" to true,
+              "practiceTestEnabled" to false,
+              "finalTestEnabled" to false,
+              "practiceQuestionLimit" to 0,
+              "practiceTimeLimitMinutes" to 0,
+              "finalQuestionLimit" to 0,
+              "finalTimeLimitMinutes" to 0,
+              "passingScorePercent" to 60,
+              "practiceAllowMultiple" to false,
+              "practiceAttemptsUsed" to 0,
+              "finalAttemptsUsed" to 0,
+              "reexamEnabled" to false,
+              "reexamAttemptsUsed" to 0,
+              "createdAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          ).await()
+        }
+      }
+
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, "staff")
       Result.failure(e)
     }
   }

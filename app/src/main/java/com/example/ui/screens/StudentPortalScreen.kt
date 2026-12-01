@@ -224,6 +224,7 @@ fun StudentPortalScreen(
   themePreference: ThemePreference = ThemePreference.SYSTEM,
   openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
+  onRefreshRole: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val tokens = LocalPortalGlassTokens.current
@@ -779,6 +780,7 @@ fun StudentPortalScreen(
                       coursesState = enrolledCoursesState,
                       onCourseClick = { course -> viewModel.selectCourse(course.id) },
                       onNavigateToTab = { selectedTab = it },
+                      onRefreshRole = onRefreshRole,
                     )
                     2 -> {
                       val activeStudent = studentRecord
@@ -1847,6 +1849,7 @@ internal fun StudentCoursesTab(
   coursesState: UiState<List<Course>>,
   onCourseClick: (Course) -> Unit,
   onNavigateToTab: (Int) -> Unit = {},
+  onRefreshRole: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val tokens = LocalPortalGlassTokens.current
@@ -1986,7 +1989,10 @@ internal fun StudentCoursesTab(
           val student = studentRecordState.data
           if (student == null) {
             item {
-              PendingEnrollmentCard(email = profile.email)
+              PendingEnrollmentCard(
+                email = profile.email,
+                onRefreshRole = onRefreshRole,
+              )
             }
           } else {
             item {
@@ -2359,7 +2365,10 @@ private fun StudentLicenseCard(student: StudentRecord) {
 }
 
 @Composable
-private fun PendingEnrollmentCard(email: String) {
+private fun PendingEnrollmentCard(
+  email: String,
+  onRefreshRole: () -> Unit = {},
+) {
   val tokens = LocalPortalGlassTokens.current
   TonalInsetCard(
     modifier = Modifier.fillMaxWidth(),
@@ -2367,7 +2376,7 @@ private fun PendingEnrollmentCard(email: String) {
   ) {
     Column(
       modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
         text = "Enrollment Pending",
@@ -2375,10 +2384,24 @@ private fun PendingEnrollmentCard(email: String) {
         fontWeight = FontWeight.Bold,
       )
       Text(
-        text = "Signed in as $email. Ask your institute administrator to add this email to the student roster and assign your courses.",
+        text = "Signed in as $email. Ask your institute administrator to add this email to the staff or student roster, then tap Refresh Access.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      OutlinedButton(
+        onClick = onRefreshRole,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .testTag("pending_refresh_role_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Replay,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("Refresh Access")
+      }
     }
   }
 }

@@ -29,11 +29,18 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -161,7 +168,176 @@ class AuthRepository(
     }
   }
 
+  fun observeStaffAuthorization(user: FirebaseUser): Flow<Boolean> = flow {
+    val emailLower = (user.email ?: "").trim().lowercase()
+    if (!user.isEmailVerified || emailLower.isBlank() || emailLower == BOOTSTRAPPED_SUPER_ADMIN_EMAIL) {
+      return@flow
+    }
+    val staffDocId = PortalRepository.emailToKey(emailLower)
+    emitAll(
+      db.collection("staff")
+        .document(staffDocId)
+        .snapshots()
+        .map { snapshot ->
+          if (snapshot.exists()) {
+            snapshot.getBoolean("active") == true
+          } else {
+            emailLower in BOOTSTRAPPED_STAFF_EMAILS
+          }
+        }
+        .distinctUntilChanged()
+        .catch { error ->
+          if (error is CancellationException) throw error
+          Log.w(TAG, "Staff authorization listener error for $emailLower: ${error.message}")
+        }
+    )
+  }
+
+  private suspend fun fetchFreshDocument(
+    collection: String,
+    docId: String,
+  ): DocumentSnapshot {
+    val ref = db.collection(collection).document(docId)
+    return try {
+      ref.get(Source.SERVER).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      ref.get().await()
+    }
+  }
+
+  private suspend fun checkIsActiveStaff(user: FirebaseUser, emailLower: String): Boolean {
+    if (!user.isEmailVerified || emailLower.isBlank()) return false
+    val staffDocId = PortalRepository.emailToKey(emailLower)
+
+    val directSnap = try {
+      fetchFreshDocument("staff", staffDocId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Direct staff lookup failed for $staffDocId: ${e.message}")
+      null
+    }
+
+    if (directSnap != null && directSnap.exists()) {
+      return directSnap.getBoolean("active") == true
+    }
+
+    // Fallback query by email field in case a staff document used a different ID
+    val queryMatch = try {
+      val serverQuery = try {
+        db.collection("staff")
+          .whereEqualTo("email", emailLower)
+          .limit(1)
+          .get(Source.SERVER)
+          .await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        db.collection("staff")
+          .whereEqualTo("email", emailLower)
+          .limit(1)
+          .get()
+          .await()
+      }
+      serverQuery.documents.firstOrNull()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Staff email query fallback failed for $emailLower: ${e.message}")
+      null
+    }
+
+    if (queryMatch != null && queryMatch.exists()) {
+      return queryMatch.getBoolean("active") == true
+    }
+
+    return emailLower in BOOTSTRAPPED_STAFF_EMAILS
+  }
+
+  private suspend fun ensureBootstrappedStudentRecord(
+    emailLower: String,
+    displayName: String,
+  ) {
+    if (emailLower !in BOOTSTRAPPED_STUDENT_EMAILS) return
+    val studentDocId = "stu_${PortalRepository.emailToKey(emailLower)}"
+    try {
+      val existingByEmail = try {
+        db.collection("students")
+          .whereEqualTo("email", emailLower)
+          .limit(1)
+          .get(Source.SERVER)
+          .await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        db.collection("students")
+          .whereEqualTo("email", emailLower)
+          .limit(1)
+          .get()
+          .await()
+      }
+      if (!existingByEmail.isEmpty) return
+
+      val docRef = db.collection("students").document(studentDocId)
+      val existingById = try {
+        docRef.get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        docRef.get().await()
+      }
+      if (existingById.exists()) return
+
+      val safeName = displayName.trim().let {
+        if (it.length >= 2) it.take(100) else "MIT Student"
+      }
+      val oneYearExpiryMillis = System.currentTimeMillis() + 365L * 24L * 60L * 60L * 1000L
+      val payload = mapOf(
+        "fullName" to safeName,
+        "email" to emailLower,
+        "phone" to "",
+        "batchName" to "MIT Training Batch",
+        "enrollmentNumber" to "MIT-STU-001",
+        "assignedCourseIds" to emptyList<String>(),
+        "licenseExpiryMillis" to oneYearExpiryMillis,
+        "active" to true,
+        "profileCompleted" to true,
+        "practiceTestEnabled" to false,
+        "finalTestEnabled" to false,
+        "practiceQuestionLimit" to 0,
+        "practiceTimeLimitMinutes" to 0,
+        "finalQuestionLimit" to 0,
+        "finalTimeLimitMinutes" to 0,
+        "passingScorePercent" to 60,
+        "practiceAllowMultiple" to false,
+        "practiceAttemptsUsed" to 0,
+        "finalAttemptsUsed" to 0,
+        "reexamEnabled" to false,
+        "reexamAttemptsUsed" to 0,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Bootstrapped student record check skipped for $emailLower: ${e.message}")
+    }
+  }
+
   suspend fun resolveOrCreateUserProfile(user: FirebaseUser): Result<UserProfile> {
+    try {
+      if (!user.isEmailVerified || user.email.isNullOrBlank()) {
+        user.reload().await()
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      // Proceed with cached auth user if offline
+    }
+
     val uid = user.uid
     val emailLower = (user.email ?: "").trim().lowercase()
     val displayName = user.displayName?.takeIf { it.isNotBlank() }
@@ -174,7 +350,7 @@ class AuthRepository(
         true
       } else {
         try {
-          db.collection("admins").document(uid).get().await().exists()
+          fetchFreshDocument("admins", uid).exists()
         } catch (e: CancellationException) {
           throw e
         } catch (_: Exception) {
@@ -182,16 +358,8 @@ class AuthRepository(
         }
       }
 
-      val isActiveStaff = if (!isAllowlistedSuperAdmin && user.isEmailVerified && emailLower.isNotBlank()) {
-        try {
-          val staffDocId = PortalRepository.emailToKey(emailLower)
-          val staffSnap = db.collection("staff").document(staffDocId).get().await()
-          staffSnap.exists() && (staffSnap.getBoolean("active") == true)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (_: Exception) {
-          false
-        }
+      val isActiveStaff = if (!isAllowlistedSuperAdmin) {
+        checkIsActiveStaff(user, emailLower)
       } else {
         false
       }
@@ -203,7 +371,7 @@ class AuthRepository(
       }
 
       val userDocRef = db.collection("users").document(uid)
-      val existingSnap = userDocRef.get().await()
+      val existingSnap = fetchFreshDocument("users", uid)
       val safeEmail = emailLower.ifBlank { "$uid@portal.local" }.take(150)
       val safeName = displayName.take(100)
 
@@ -227,6 +395,10 @@ class AuthRepository(
             )
           ).await()
         }
+      }
+
+      if (resolvedRole == UserRole.STUDENT && user.isEmailVerified) {
+        ensureBootstrappedStudentRecord(emailLower = emailLower, displayName = safeName)
       }
 
       // Log login event
@@ -272,5 +444,7 @@ class AuthRepository(
   companion object {
     private const val TAG = "AuthRepository"
     const val BOOTSTRAPPED_SUPER_ADMIN_EMAIL = "echo.cloud76@gmail.com"
+    val BOOTSTRAPPED_STAFF_EMAILS = setOf("mitkolar23@gmail.com")
+    val BOOTSTRAPPED_STUDENT_EMAILS = setOf("digital.mittraining@gmail.com")
   }
 }

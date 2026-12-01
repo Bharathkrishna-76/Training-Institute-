@@ -65,12 +65,38 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Accept Android SDK Licenses
+      - name: Preflight Config & Android SDK Setup
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
+
+          # Ensure .env.example exists for Secrets Gradle Plugin
+          if [[ ! -f .env.example ]]; then
+            touch .env.example
+          fi
+
+          # Restore app/google-services.json from secret if missing from repository
+          if [[ ! -f app/google-services.json && -n "$GOOGLE_SERVICES_JSON_BASE64" ]]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+          fi
+
+          if [[ ! -f app/google-services.json ]]; then
+            MSG="app/google-services.json is missing from this GitHub repository. Commit app/google-services.json (or add repository secret GOOGLE_SERVICES_JSON_BASE64) so default_web_client_id can be generated."
+            echo "::error title=Missing Firebase Config::${MSG}"
+            {
+              echo "### ❌ Build Failed: Missing Firebase Config"
+              echo "$MSG"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # Accept Android SDK licenses and ensure required SDK packages are ready
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [[ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ -x "$SDKMANAGER" ]]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            yes | "$SDKMANAGER" --install "platforms;android-36.1" "build-tools;36.0.0" > /dev/null 2>&1 || true
           fi
 
       - name: Resolve Release Version & Build Code
@@ -85,8 +111,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          GRADLE_VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          GRADLE_VERSION_CODE=$(grep -E 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          GRADLE_VERSION_NAME=$(python3 -c 'import pathlib, re; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")); print(m.group(1) if m else "1.0")')
+          GRADLE_VERSION_CODE=$(python3 -c 'import pathlib, re; m=re.search(r"versionCode\s*=\s*(\d+)", pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")); print(m.group(1) if m else "1")')
 
           if [[ -n "$INPUT_VERSION_NAME" ]]; then
             VERSION_NAME="${INPUT_VERSION_NAME#v}"
@@ -97,7 +123,7 @@ jobs:
           fi
 
           if ! [[ "$VERSION_NAME" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-            echo "Invalid version name: $VERSION_NAME" >&2
+            echo "::error title=Invalid Version Name::Invalid version name: $VERSION_NAME"
             exit 1
           fi
 
@@ -119,7 +145,7 @@ jobs:
           fi
 
           if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || (( VERSION_CODE < 1 || VERSION_CODE > 100000 )); then
-            echo "Invalid versionCode (must be 1..100000): $VERSION_CODE" >&2
+            echo "::error title=Invalid Version Code::Invalid versionCode (must be 1..100000): $VERSION_CODE"
             exit 1
           fi
 
@@ -174,8 +200,10 @@ jobs:
             echo "actual_variant=release" >> "$GITHUB_OUTPUT"
           else
             if [[ -f debug.keystore.base64 ]]; then
-              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
-            elif [[ ! -f debug.keystore ]]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore || rm -f debug.keystore
+            fi
+            if [[ ! -f debug.keystore ]] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              rm -f debug.keystore
               keytool -genkey -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -198,9 +226,24 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -euo pipefail
+          set -o pipefail
           gradle --version
-          gradle "$GRADLE_TASK" --no-daemon --no-configuration-cache --stacktrace
+          if ! gradle "$GRADLE_TASK" \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            --stacktrace 2>&1 | tee /tmp/gradle-build.log; then
+            ERR_LINE=$(grep -E "^(> |e: |FAILURE:|What went wrong:|Caused by:|Execution failed)" /tmp/gradle-build.log | head -n 6 | tr '\n' ' ' | cut -c1-450)
+            echo "::error title=Gradle Build Failed::${ERR_LINE:-See job summary below for Gradle error details}"
+            {
+              echo "### ❌ Gradle Build Failed (\`${GRADLE_TASK}\`)"
+              echo '```text'
+              tail -n 60 /tmp/gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Package APK & Compute SHA-256 Checksum
         id: package
@@ -211,6 +254,10 @@ jobs:
           ACTUAL_VARIANT: ${{ steps.signing.outputs.actual_variant }}
         run: |
           set -euo pipefail
+          if [[ ! -f "$APK_SOURCE" ]]; then
+            echo "::error title=APK Not Found::Expected APK at ${APK_SOURCE} was not generated."
+            exit 1
+          fi
           mkdir -p dist-release
           APK_NAME="InstituteLearningPortal-v${VERSION_NAME}-b${VERSION_CODE}-${ACTUAL_VARIANT}.apk"
           cp "$APK_SOURCE" "dist-release/${APK_NAME}"
@@ -258,22 +305,43 @@ jobs:
           APK_PATH: ${{ steps.package.outputs.apk_path }}
           IS_PRERELEASE: ${{ inputs.prerelease == true }}
         run: |
-          set -euo pipefail
+          set -o pipefail
           PRERELEASE_FLAG=()
           if [[ "$IS_PRERELEASE" == "true" ]]; then
             PRERELEASE_FLAG+=(--prerelease)
           fi
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release edit "$TAG_NAME" \
+            if ! (gh release edit "$TAG_NAME" \
               --title "$RELEASE_TITLE" \
               --notes-file dist-release/release-notes.md \
-              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"}
-            gh release upload "$TAG_NAME" "$APK_PATH" dist-release/SHA256SUMS.txt --clobber
+              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"} && \
+              gh release upload "$TAG_NAME" "$APK_PATH" dist-release/SHA256SUMS.txt --clobber) 2>&1 | tee /tmp/release.log; then
+              ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
+              echo "::error title=GitHub Release Update Failed::${ERR_MSG}"
+              {
+                echo "### ❌ Publish GitHub Release Failed"
+                echo '```text'
+                cat /tmp/release.log
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
           else
-            gh release create "$TAG_NAME" \
+            if ! gh release create "$TAG_NAME" \
               "$APK_PATH" dist-release/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file dist-release/release-notes.md \
-              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"}
+              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"} 2>&1 | tee /tmp/release.log; then
+              ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
+              echo "::error title=GitHub Release Create Failed::${ERR_MSG}"
+              {
+                echo "### ❌ Publish GitHub Release Failed"
+                echo '```text'
+                cat /tmp/release.log
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
           fi

@@ -50,10 +50,25 @@ service cloud.firestore {
       );
     }
 
+    function isBootstrappedStaff() {
+      return hasVerifiedEmail() && userEmailLower() in ['mitkolar23@gmail.com'];
+    }
+
+    function isBootstrappedStudent() {
+      return hasVerifiedEmail() && userEmailLower() in ['digital.mittraining@gmail.com'];
+    }
+
     function isStaff() {
-      return hasVerifiedEmail() &&
-        exists(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))) &&
-        get(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))).data.active == true;
+      return hasVerifiedEmail() && (
+        (
+          exists(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))) &&
+          get(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))).data.active == true
+        ) ||
+        (
+          !exists(/databases/$(database)/documents/staff/$(emailKey(userEmailLower()))) &&
+          isBootstrappedStaff()
+        )
+      );
     }
 
     // --- VALIDATION HELPERS ---
@@ -293,7 +308,8 @@ service cloud.firestore {
                          (isOwner(userId) &&
                           (
                             (incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
-                            (incoming().role == 'STAFF' && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+                            (incoming().role == 'STAFF' && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+                            (incoming().role == 'STUDENT' && !isSuperAdmin() && !isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
                           ))
                        );
 
@@ -320,7 +336,10 @@ service cloud.firestore {
     match /staff/{staffId} {
       allow get: if isValidId(staffId) && (
         isSuperAdmin() ||
-        (hasVerifiedEmail() && existing().email == userEmailLower())
+        (hasVerifiedEmail() && (
+          staffId == emailKey(userEmailLower()) ||
+          (resource != null && existing().email.lower() == userEmailLower())
+        ))
       );
 
       allow list: if isSuperAdmin() || (
@@ -354,18 +373,36 @@ service cloud.firestore {
       allow get: if isValidId(studentId) && (
         isSuperAdmin() ||
         isStaff() ||
-        (hasVerifiedEmail() && existing().email == userEmailLower())
+        (hasVerifiedEmail() && (
+          studentId == ('stu_' + emailKey(userEmailLower())) ||
+          (resource != null && existing().email.lower() == userEmailLower())
+        ))
       );
 
       allow list: if isSuperAdmin() ||
         isStaff() ||
         (hasVerifiedEmail() && resource.data.email == userEmailLower());
 
-      allow create: if isSuperAdmin() &&
-                       isValidId(studentId) &&
+      allow create: if isValidId(studentId) &&
                        incoming().keys().hasAll(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
-                       isValidStudent(incoming());
+                       isValidStudent(incoming()) &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           isBootstrappedStudent() &&
+                           studentId == ('stu_' + emailKey(userEmailLower())) &&
+                           incoming().email.lower() == userEmailLower() &&
+                           incoming().assignedCourseIds.size() == 0 &&
+                           incoming().active == true &&
+                           incoming().practiceTestEnabled == false &&
+                           incoming().finalTestEnabled == false &&
+                           incoming().reexamEnabled == false &&
+                           incoming().practiceAttemptsUsed == 0 &&
+                           incoming().finalAttemptsUsed == 0 &&
+                           incoming().reexamAttemptsUsed == 0
+                         )
+                       );
 
       allow update: if isValidId(studentId) &&
                        incoming().createdAt == existing().createdAt &&

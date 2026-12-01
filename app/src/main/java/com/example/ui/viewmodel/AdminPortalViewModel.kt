@@ -173,6 +173,11 @@ class AdminPortalViewModel(
         }
       }
     }
+    if (isSuperAdmin) {
+      viewModelScope.launch {
+        portalRepository.ensureBootstrappedDirectoryAccounts()
+      }
+    }
   }
 
   private val _selectedCourseId = MutableStateFlow<String?>(null)

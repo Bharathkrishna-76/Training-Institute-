@@ -166,7 +166,7 @@ private fun AppContent(
       when (state) {
         SessionUiState.Loading -> "loading"
         is SessionUiState.Unauthenticated -> "login"
-        is SessionUiState.Authenticated -> "auth_${state.user.uid}"
+        is SessionUiState.Authenticated -> "auth_${state.user.uid}_${state.profile.role}"
       }
     },
     label = "root_session_transition",
@@ -186,7 +186,7 @@ private fun AppContent(
         )
       }
       is SessionUiState.Authenticated -> {
-        key(state.user.uid) {
+        key(state.user.uid, state.profile.role) {
           val role = state.profile.parsedRole
           when (role) {
             UserRole.SUPER_ADMIN, UserRole.STAFF -> {
@@ -232,6 +232,7 @@ private fun AppContent(
                 themePreference = themePreference,
                 openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
+                onRefreshRole = { authViewModel.refreshSessionRole() },
                 onSignOut = { authViewModel.signOut(context) },
               )
             }

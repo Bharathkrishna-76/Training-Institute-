@@ -824,3 +824,128 @@ test("Super Admin launches app updates with HTTPS URLs; Staff and Students can r
   );
 });
 
+test("Bootstrapped staff mitkolar23@gmail.com gets Staff access immediately and respects deactivation", async () => {
+  const admin = superAdminDb();
+  const mitStaffUid = "mitkolar_staff_uid";
+  const mitStaffEmail = "mitkolar23@gmail.com";
+  const mitStaffDocId = "mitkolar23_gmail_com";
+  const mitStaff = studentDb(mitStaffUid, mitStaffEmail, true);
+  const past = new Date(Date.now() - 5000);
+
+  // Even before staff doc is created, mitkolar23@gmail.com can observe own staff doc and create STAFF user profile
+  await assertSucceeds(mitStaff.collection("staff").doc(mitStaffDocId).get());
+  await assertSucceeds(
+    mitStaff.collection("users").doc(mitStaffUid).set({
+      uid: mitStaffUid,
+      displayName: "MIT Kolar Staff",
+      email: mitStaffEmail,
+      role: "STAFF",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bootstrapped staff can list students & courses
+  await assertSucceeds(mitStaff.collection("students").get());
+  await assertSucceeds(mitStaff.collection("courses").get());
+
+  // Unverified spoof of mitkolar23@gmail.com is rejected
+  const unverifiedSpoof = studentDb("spoof_mit_uid", mitStaffEmail, false);
+  await assertFails(unverifiedSpoof.collection("students").get());
+
+  // Other user cannot read mitkolar23@gmail.com's staff document
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  await assertFails(alice.collection("staff").doc(mitStaffDocId).get());
+  // But Alice CAN observe her own non-existent staff doc (for live staff promotion on another phone)
+  await assertSucceeds(alice.collection("staff").doc("alice_institute_edu").get());
+
+  // Super Admin creates staff doc and later deactivates it -> mitkolar23 loses staff access and can cleanly downgrade to STUDENT
+  await assertSucceeds(
+    admin.collection("staff").doc(mitStaffDocId).set({
+      fullName: "MIT Kolar Staff",
+      email: mitStaffEmail,
+      department: "Academic Faculty",
+      designation: "Staff Instructor",
+      active: false,
+      createdBy: SUPER_ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(mitStaff.collection("students").get());
+  await assertSucceeds(
+    mitStaff.collection("users").doc(mitStaffUid).update({
+      role: "STUDENT",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Bootstrapped student digital.mittraining@gmail.com can self-provision safe student record only", async () => {
+  const mitStudentUid = "mit_student_uid";
+  const mitStudentEmail = "digital.mittraining@gmail.com";
+  const mitStudentDocId = "stu_digital_mittraining_gmail_com";
+  const mitStudent = studentDb(mitStudentUid, mitStudentEmail, true);
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  const past = new Date(Date.now() - 5000);
+  const futureExpiry = Date.now() + 365 * 24 * 60 * 60 * 1000;
+
+  const validStudentPayload = {
+    fullName: "MIT Digital Training",
+    email: mitStudentEmail,
+    phone: "",
+    batchName: "MIT Training Batch",
+    enrollmentNumber: "MIT-STU-001",
+    assignedCourseIds: [],
+    licenseExpiryMillis: futureExpiry,
+    active: true,
+    profileCompleted: true,
+    practiceTestEnabled: false,
+    finalTestEnabled: false,
+    practiceQuestionLimit: 0,
+    practiceTimeLimitMinutes: 0,
+    finalQuestionLimit: 0,
+    finalTimeLimitMinutes: 0,
+    passingScorePercent: 60,
+    practiceAllowMultiple: false,
+    practiceAttemptsUsed: 0,
+    finalAttemptsUsed: 0,
+    reexamEnabled: false,
+    reexamAttemptsUsed: 0,
+    createdAt: past,
+    updatedAt: past,
+  };
+
+  // Bootstrapped student cannot self-grant courses or exam permissions
+  await assertFails(
+    mitStudent.collection("students").doc(mitStudentDocId).set({
+      ...validStudentPayload,
+      assignedCourseIds: ["course_1"],
+    })
+  );
+  await assertFails(
+    mitStudent.collection("students").doc(mitStudentDocId).set({
+      ...validStudentPayload,
+      practiceTestEnabled: true,
+    })
+  );
+
+  // Non-bootstrapped student (Alice) cannot self-create student record
+  await assertFails(
+    alice.collection("students").doc("stu_alice_institute_edu").set({
+      ...validStudentPayload,
+      email: ALICE_EMAIL,
+    })
+  );
+
+  // Bootstrapped student can self-provision their exact safe student doc and read it
+  await assertSucceeds(mitStudent.collection("students").doc(mitStudentDocId).get());
+  await assertSucceeds(
+    mitStudent.collection("students").doc(mitStudentDocId).set(validStudentPayload)
+  );
+  await assertSucceeds(
+    mitStudent.collection("students").where("email", "==", mitStudentEmail).get()
+  );
+});
+
+
