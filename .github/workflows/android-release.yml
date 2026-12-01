@@ -6,13 +6,22 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      bump_type:
+        description: 'Auto version bump when version_name is blank (minor: 5.0 -> 5.1, major: 5.0 -> 6.0, patch: 5.0 -> 5.0.1)'
+        required: false
+        default: 'minor'
+        type: choice
+        options:
+          - minor
+          - major
+          - patch
       version_name:
-        description: 'App version name (e.g. 6.0). Leave empty to use app/build.gradle.kts'
+        description: 'Optional custom version name (e.g. 6.0). Leave empty to auto-bump to the next version'
         required: false
         default: ''
         type: string
       version_code:
-        description: 'Numeric Android versionCode (e.g. 6). Leave empty to auto-derive'
+        description: 'Optional custom Android versionCode (e.g. 6). Leave empty to auto-increment (+1)'
         required: false
         default: ''
         type: string
@@ -117,6 +126,8 @@ jobs:
       - name: Resolve Release Version & Build Code
         id: version
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_BUMP_TYPE: ${{ inputs.bump_type }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
           INPUT_RELEASE_TITLE: ${{ inputs.release_title }}
@@ -125,64 +136,126 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess
 
-          GRADLE_VERSION_NAME=$(python3 -c 'import pathlib, re; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")); print(m.group(1) if m else "1.0")')
-          GRADLE_VERSION_CODE=$(python3 -c 'import pathlib, re; m=re.search(r"versionCode\s*=\s*(\d+)", pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")); print(m.group(1) if m else "1")')
+          gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+          m_code = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
+          gradle_version_name = m_name.group(1) if m_name else "1.0"
+          gradle_version_code = int(m_code.group(1)) if m_code else 1
 
-          if [[ -n "$INPUT_VERSION_NAME" ]]; then
-            VERSION_NAME="${INPUT_VERSION_NAME#v}"
-          elif [[ "$REF_TYPE" == "tag" ]]; then
-            VERSION_NAME="${REF_NAME#v}"
-          else
-            VERSION_NAME="$GRADLE_VERSION_NAME"
-          fi
+          def parse_semver(raw: str):
+            cleaned = re.sub(r'^[vV]', '', raw.strip()).split('+')[0].split('-')[0]
+            nums = [int(x) for x in re.findall(r'\d+', cleaned)]
+            if not nums:
+              return (1, 0, 0)
+            while len(nums) < 3:
+              nums.append(0)
+            return (nums[0], nums[1], nums[2])
 
-          if ! [[ "$VERSION_NAME" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-            echo "::error title=Invalid Version Name::Invalid version name: $VERSION_NAME"
-            exit 1
-          fi
+          def format_bumped(base_tuple, bump_type: str):
+            maj, mino, pat = base_tuple
+            if bump_type == "major":
+              return f"{maj + 1}.0", (maj + 1, 0, 0)
+            elif bump_type == "patch":
+              return f"{maj}.{mino}.{pat + 1}", (maj, mino, pat + 1)
+            else:
+              return f"{maj}.{mino + 1}", (maj, mino + 1, 0)
 
-          if [[ -n "$INPUT_VERSION_CODE" ]]; then
-            VERSION_CODE="$INPUT_VERSION_CODE"
-          elif [[ "$REF_TYPE" == "tag" ]]; then
-            if [[ "$REF_NAME" =~ [\+bB]([0-9]+)$ ]]; then
-              VERSION_CODE="${BASH_REMATCH[1]}"
-            else
-              MAJOR_NUM=$(echo "$VERSION_NAME" | sed -E 's/^([0-9]+).*/\1/')
-              if [[ "$MAJOR_NUM" =~ ^[0-9]+$ ]] && (( MAJOR_NUM >= GRADLE_VERSION_CODE )); then
-                VERSION_CODE="$MAJOR_NUM"
-              else
-                VERSION_CODE="$GRADLE_VERSION_CODE"
-              fi
-            fi
-          else
-            VERSION_CODE="$GRADLE_VERSION_CODE"
-          fi
+          # Discover existing tags and GitHub Releases so every workflow run auto-bumps above them
+          existing_tags = set()
+          highest_semver = parse_semver(gradle_version_name)
+          highest_code = gradle_version_code
 
-          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || (( VERSION_CODE < 1 || VERSION_CODE > 100000 )); then
-            echo "::error title=Invalid Version Code::Invalid versionCode (must be 1..100000): $VERSION_CODE"
-            exit 1
-          fi
+          git_tags = subprocess.run(
+            ["git", "tag", "-l", "v*"], capture_output=True, text=True
+          )
+          if git_tags.returncode == 0:
+            for tag in git_tags.stdout.splitlines():
+              tag = tag.strip()
+              if not tag:
+                continue
+              existing_tags.add(tag)
+              sv = parse_semver(tag)
+              if sv > highest_semver:
+                highest_semver = sv
+              m_build = re.search(r'[\+bB](\d+)$', tag)
+              if m_build:
+                highest_code = max(highest_code, int(m_build.group(1)))
 
-          TAG_NAME="v${VERSION_NAME}"
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            TAG_NAME="$REF_NAME"
-          fi
+          gh_rel = subprocess.run(
+            ["gh", "api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/releases?per_page=30"],
+            capture_output=True, text=True
+          )
+          if gh_rel.returncode == 0 and gh_rel.stdout.strip().startswith("["):
+            try:
+              for rel in json.loads(gh_rel.stdout):
+                tag = (rel.get("tag_name") or "").strip()
+                if tag:
+                  existing_tags.add(tag)
+                  sv = parse_semver(tag)
+                  if sv > highest_semver:
+                    highest_semver = sv
+                body = rel.get("body") or ""
+                m_comment = re.search(r'portal-build-code:\s*(\d+)', body)
+                if m_comment:
+                  highest_code = max(highest_code, int(m_comment.group(1)))
+                for asset in rel.get("assets") or []:
+                  m_asset = re.search(r'-b(\d+)-', asset.get("name") or "")
+                  if m_asset:
+                    highest_code = max(highest_code, int(m_asset.group(1)))
+            except Exception:
+              pass
 
-          RELEASE_TITLE="$INPUT_RELEASE_TITLE"
-          if [[ -z "$RELEASE_TITLE" ]]; then
-            RELEASE_TITLE="Institute Learning Portal v${VERSION_NAME}"
-          fi
+          input_version_name = (os.environ.get("INPUT_VERSION_NAME") or "").strip()
+          input_version_code = (os.environ.get("INPUT_VERSION_CODE") or "").strip()
+          input_bump_type = (os.environ.get("INPUT_BUMP_TYPE") or "minor").strip().lower()
+          input_release_title = (os.environ.get("INPUT_RELEASE_TITLE") or "").strip()
+          input_variant = (os.environ.get("INPUT_VARIANT") or "debug").strip() or "debug"
+          ref_type = (os.environ.get("REF_TYPE") or "").strip()
+          ref_name = (os.environ.get("REF_NAME") or "").strip()
 
-          VARIANT="${INPUT_VARIANT:-debug}"
+          if input_version_name:
+            version_name = re.sub(r'^[vV]', '', input_version_name)
+          elif ref_type == "tag" and ref_name:
+            version_name = re.sub(r'^[vV]', '', ref_name)
+          else:
+            version_name, bumped_tuple = format_bumped(highest_semver, input_bump_type)
+            while f"v{version_name}" in existing_tags:
+              version_name, bumped_tuple = format_bumped(bumped_tuple, "minor" if input_bump_type == "major" else input_bump_type)
 
-          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
-          echo "variant=${VARIANT}" >> "$GITHUB_OUTPUT"
+          if not re.match(r'^[0-9A-Za-z._+-]+$', version_name):
+            print(f"::error title=Invalid Version Name::Invalid version name: {version_name}")
+            raise SystemExit(1)
 
-          echo "Resolved release: tag=${TAG_NAME}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, variant=${VARIANT}"
+          if input_version_code:
+            version_code = int(input_version_code)
+          elif ref_type == "tag" and ref_name:
+            m_tag_build = re.search(r'[\+bB](\d+)$', ref_name)
+            if m_tag_build:
+              version_code = int(m_tag_build.group(1))
+            else:
+              version_code = highest_code + 1
+          else:
+            version_code = highest_code + 1
+
+          if version_code < 1 or version_code > 100000:
+            print(f"::error title=Invalid Version Code::Invalid versionCode (must be 1..100000): {version_code}")
+            raise SystemExit(1)
+
+          tag_name = ref_name if (ref_type == "tag" and ref_name) else f"v{version_name}"
+          release_title = input_release_title or f"Institute Learning Portal v{version_name}"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(f"version_name={version_name}\n")
+            out.write(f"version_code={version_code}\n")
+            out.write(f"tag_name={tag_name}\n")
+            out.write(f"release_title={release_title}\n")
+            out.write(f"variant={input_variant}\n")
+
+          print(f"Auto-resolved release: tag={tag_name}, versionName={version_name}, versionCode={version_code}, variant={input_variant} (previous highest code={highest_code})")
+          PY
 
       - name: Apply Release Version to app/build.gradle.kts
         env:
@@ -363,3 +436,10 @@ jobs:
               exit 1
             fi
           fi
+
+          {
+            echo "### ✅ Published GitHub Release \`${TAG_NAME}\`"
+            echo "- **Version**: \`v${{ steps.version.outputs.version_name }}\` (Build \`${{ steps.version.outputs.version_code }}\`)"
+            echo "- **APK Asset**: \`${{ steps.package.outputs.apk_name }}\`"
+            echo "- **SHA-256**: \`${{ steps.package.outputs.sha256 }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
