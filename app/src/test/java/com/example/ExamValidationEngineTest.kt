@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.ExamValidationEngine
@@ -8,7 +9,10 @@ import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.model.ThemePreference
+import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
+import com.example.ui.components.AppUpdateInstaller
+import com.example.ui.components.AppUpdateLinkNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -279,5 +283,114 @@ class ExamValidationEngineTest {
     assertEquals(ThemePreference.DARK, ThemePreference.fromRaw("dark"))
     assertEquals(ThemePreference.LIGHT, ThemePreference.fromRaw("LIGHT"))
     assertEquals(ThemePreference.SYSTEM, ThemePreference.fromRaw("unknown"))
+  }
+
+  @Test
+  fun appUpdateLinkNormalizer_convertsGoogleDriveLinksToDirectDownload() {
+    val fileId = "1AbCdEfGhIjKlMnOpQrStUvWxYz_12345"
+    val expected = "https://drive.google.com/uc?export=download&id=$fileId"
+
+    assertTrue(AppUpdateLinkNormalizer.isGoogleDriveLink("https://drive.google.com/file/d/$fileId/view?usp=sharing"))
+    assertEquals(
+      expected,
+      AppUpdateLinkNormalizer.normalizeDownloadUrl("https://drive.google.com/file/d/$fileId/view?usp=drivesdk"),
+    )
+    assertEquals(
+      expected,
+      AppUpdateLinkNormalizer.normalizeDownloadUrl("Download APK: https://drive.google.com/open?id=$fileId"),
+    )
+    assertEquals(
+      expected,
+      AppUpdateLinkNormalizer.normalizeDownloadUrl("https://drive.google.com/uc?id=$fileId&export=download"),
+    )
+    assertEquals(
+      "https://play.google.com/store/apps/details?id=com.aistudio.learningportal.vxkmqr",
+      AppUpdateLinkNormalizer.normalizeDownloadUrl("https://play.google.com/store/apps/details?id=com.aistudio.learningportal.vxkmqr"),
+    )
+
+    val release = AppUpdateRelease(
+      versionCode = 4,
+      versionName = "4.0",
+      downloadUrl = expected,
+      active = true,
+    )
+    assertTrue(release.isUpdateAvailable(currentVersionCode = 3))
+    assertFalse(release.isUpdateAvailable(currentVersionCode = 4))
+
+    assertEquals(
+      "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t",
+      AppUpdateInstaller.buildDirectDownloadUrl("https://drive.google.com/file/d/$fileId/view?usp=sharing"),
+    )
+
+    val driveWarningHtml = """
+      <form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
+        <input type="hidden" name="id" value="$fileId">
+        <input type="hidden" name="export" value="download">
+        <input type="hidden" name="confirm" value="t">
+        <input type="hidden" name="uuid" value="abc-123-xyz">
+      </form>
+    """.trimIndent()
+    val confirmedUrl = AppUpdateInstaller.extractDriveConfirmationUrl(driveWarningHtml, fileId)
+    assertNotNull(confirmedUrl)
+    assertTrue(confirmedUrl!!.contains("https://drive.usercontent.google.com/download?"))
+    assertTrue(confirmedUrl.contains("id=$fileId"))
+    assertTrue(confirmedUrl.contains("confirm=t"))
+    assertTrue(confirmedUrl.contains("uuid=abc-123-xyz"))
+  }
+
+  @Test
+  fun githubReleasesClient_validatesRepoSlugsAndParsesVersionMetadata() {
+    assertEquals("octocat/institute-portal", GitHubReleasesClient.parseRepoSlug("octocat/institute-portal"))
+    assertEquals(
+      "octocat/institute-portal",
+      GitHubReleasesClient.parseRepoSlug("https://github.com/octocat/institute-portal/releases/tag/v6.0"),
+    )
+    assertEquals(
+      "octocat/institute-portal",
+      GitHubReleasesClient.parseRepoSlug("https://github.com/octocat/institute-portal.git"),
+    )
+    assertNull(GitHubReleasesClient.parseRepoSlug("https://evil.example.com/octocat/repo"))
+    assertNull(GitHubReleasesClient.parseRepoSlug("../etc/passwd"))
+    assertNull(GitHubReleasesClient.parseRepoSlug("only-owner"))
+
+    assertEquals(
+      6,
+      GitHubReleasesClient.parseVersionCode(
+        tagName = "v6.0",
+        body = "<!-- portal-build-code: 6 -->\nNew analytics dashboard",
+        assetName = "InstituteLearningPortal-v6.0-b6-debug.apk",
+      ),
+    )
+    assertEquals(
+      14,
+      GitHubReleasesClient.parseVersionCode(
+        tagName = "v6.1+14",
+        body = "Bug fixes",
+        assetName = null,
+      ),
+    )
+    assertEquals(
+      9,
+      GitHubReleasesClient.parseVersionCode(
+        tagName = "v6.2",
+        body = "Release notes",
+        assetName = "InstituteLearningPortal-v6.2-b9-release.apk",
+      ),
+    )
+    assertEquals(
+      "New analytics dashboard",
+      GitHubReleasesClient.stripInternalMarkers("<!-- portal-build-code: 6 -->\nNew analytics dashboard"),
+    )
+
+    val directApkUrl = "https://github.com/octocat/institute-portal/releases/download/v6.0/app-release.apk"
+    val releasePageUrl = "https://github.com/octocat/institute-portal/releases/latest"
+    assertTrue(AppUpdateLinkNormalizer.isGitHubDirectApkAssetLink(directApkUrl))
+    assertTrue(AppUpdateLinkNormalizer.isGitHubReleaseLink(directApkUrl))
+    assertTrue(AppUpdateLinkNormalizer.isGitHubReleasePageLink(releasePageUrl))
+    assertEquals("GitHub Release", AppUpdateLinkNormalizer.detectSourceLabel(directApkUrl))
+    assertEquals("octocat/institute-portal", AppUpdateLinkNormalizer.extractGitHubRepoSlug(directApkUrl))
+    assertTrue(GitHubReleasesClient.isAllowedGitHubAssetUrl(directApkUrl))
+    assertFalse(GitHubReleasesClient.isAllowedGitHubAssetUrl("http://github.com/octocat/repo/releases/download/v6.0/app.apk"))
+    assertFalse(GitHubReleasesClient.isAllowedGitHubAssetUrl("https://untrusted.example.com/app.apk"))
   }
 }

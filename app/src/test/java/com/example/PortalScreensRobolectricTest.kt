@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.view.WindowManager
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -33,22 +34,30 @@ import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
+import com.example.data.repository.GitHubReleaseFetchState
+import com.example.data.repository.GitHubReleaseInfo
+import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
 import com.example.ui.components.AnimatedExamTimer
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdatePromptDialog
+import com.example.ui.components.GitHubReleasesIntegrationCard
+import com.example.ui.components.GitHubWorkflowSetupCard
 import com.example.ui.components.LaunchAppUpdateDialog
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
 import com.example.ui.components.PortalWelcomeDialog
+import com.example.ui.components.StudyFocusTimerDialog
 import com.example.ui.components.isAndroidEmulator
 import com.example.ui.screens.AddStaffDialog
 import com.example.ui.screens.AddTestQuestionDialog
 import com.example.ui.screens.AdminActivityLogsTab
 import com.example.ui.screens.AdminAnalyticsAndResultsTab
+import com.example.ui.screens.AdminAnalyticsChartsTab
 import com.example.ui.screens.AdminCoursesTab
 import com.example.ui.screens.AdminExamsAndStaffTab
 import com.example.ui.screens.AdminGoogleSheetTab
+import com.example.ui.screens.AdminLogsAndSyncHubTab
 import com.example.ui.screens.ConductReexaminationDialog
 import com.example.ui.screens.ConfigureStudentTestsDialog
 import com.example.ui.screens.CreateCourseDialog
@@ -68,6 +77,7 @@ import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -138,24 +148,46 @@ class PortalScreensRobolectricTest {
   }
 
   @Test
-  fun `welcome wishes dialog shows greeting only and achievement tags without change wish option`() {
+  fun `welcome wishes dialog shows warm wishes card without achievement tags`() {
     var dismissed = false
     composeTestRule.setContent {
-      LearningPortalTheme {
+      LearningPortalTheme(darkTheme = true) {
         PortalWelcomeDialog(
           userName = "Aarav",
           roleLabel = "Student Learner",
-          achievementTags = listOf("Active Scholar", "Practice Ready", "Daily Streak"),
           onDismiss = { dismissed = true },
         )
       }
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("app_welcome_dialog").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Active Scholar").assertIsDisplayed()
-    assertEquals(0, composeTestRule.onAllNodesWithTag("next_wish_button").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("welcome_wishes_card").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Today's Warm Wish").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("refresh_wish_button").assertIsDisplayed().performClick()
+    assertEquals(0, composeTestRule.onAllNodesWithText("Achievements", substring = true).fetchSemanticsNodes().size)
     composeTestRule.onNodeWithTag("continue_portal_button").performClick()
     assertTrue(dismissed)
+  }
+
+  @Test
+  fun `study focus timer dialog switches presets and toggles start pause in dark mode`() {
+    composeTestRule.setContent {
+      LearningPortalTheme(darkTheme = true) {
+        StudyFocusTimerDialog(
+          completedSessions = 2,
+          completedMinutes = 40,
+          onSessionCompleted = {},
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("study_focus_timer_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("25:00").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("focus_preset_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("15:00").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("focus_timer_toggle_button").performClick()
   }
 
   @Test
@@ -483,6 +515,9 @@ class PortalScreensRobolectricTest {
     )
     var addManualClicked = false
     var bulkUploadClicked = false
+    var editClicked = false
+    var duplicateClicked = false
+    var exportClicked = false
     var selectFinalClicked = false
     var toggledFinalForQ1: Boolean? = null
 
@@ -500,6 +535,9 @@ class PortalScreensRobolectricTest {
           onDeleteStaff = {},
           onAddQuestionClick = { addManualClicked = true },
           onBulkUploadQuestionsClick = { bulkUploadClicked = true },
+          onEditQuestion = { if (it.id == "q1") editClicked = true },
+          onDuplicateQuestion = { if (it.id == "q1") duplicateClicked = true },
+          onExportMcqBank = { list, _ -> if (list.size == 2) exportClicked = true },
           onDeleteQuestion = {},
           onSelectFinalQuestionsClick = { selectFinalClicked = true },
           onToggleQuestionFinal = { q, incFinal ->
@@ -510,19 +548,36 @@ class PortalScreensRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("admin_exams_lazy_list")
+      .performScrollToNode(hasTestTag("mcq_bank_count_summary"))
+    composeTestRule.onNodeWithTag("mcq_bank_count_summary").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("admin_exams_lazy_list")
       .performScrollToNode(hasTestTag("add_question_button"))
     composeTestRule.onNodeWithTag("add_question_button").performClick()
     assertTrue(addManualClicked)
 
     composeTestRule.onNodeWithTag("admin_exams_lazy_list")
-      .performScrollToNode(hasTestTag("bulk_upload_mcq_button"))
-    composeTestRule.onNodeWithTag("bulk_upload_mcq_button").performClick()
+      .performScrollToNode(hasTestTag("bulk_upload_questions_button"))
+    composeTestRule.onNodeWithTag("bulk_upload_questions_button").performClick()
     assertTrue(bulkUploadClicked)
+
+    composeTestRule.onNodeWithTag("admin_exams_lazy_list")
+      .performScrollToNode(hasTestTag("export_mcq_bank_button"))
+    composeTestRule.onNodeWithTag("export_mcq_bank_button").performClick()
+    assertTrue(exportClicked)
 
     composeTestRule.onNodeWithTag("admin_exams_lazy_list")
       .performScrollToNode(hasTestTag("select_final_questions_button"))
     composeTestRule.onNodeWithTag("select_final_questions_button").performClick()
     assertTrue(selectFinalClicked)
+
+    composeTestRule.onNodeWithTag("admin_exams_lazy_list")
+      .performScrollToNode(hasTestTag("question_number_badge_1"))
+    composeTestRule.onNodeWithTag("question_number_badge_1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_question_q1").performClick()
+    assertTrue(editClicked)
+    composeTestRule.onNodeWithTag("duplicate_question_q1").performClick()
+    assertTrue(duplicateClicked)
 
     composeTestRule.onNodeWithTag("admin_exams_lazy_list")
       .performScrollToNode(hasTestTag("question_final_switch_q1"))
@@ -999,5 +1054,326 @@ class PortalScreensRobolectricTest {
     composeTestRule.onNodeWithText("Assessment Submitted & Auto-Validated").assertIsDisplayed()
     composeTestRule.onNodeWithTag("exam_done_button").assertIsDisplayed().performClick()
     assertTrue(closed)
+  }
+
+  @Test
+  fun `admin home dashboard renders clean dashboard without overview metrics results subtabs and links to analytics tab`() {
+    var navigatedTab = -1
+    composeTestRule.setContent {
+      LearningPortalTheme(darkTheme = true) {
+        AdminAnalyticsAndResultsTab(
+          isSuperAdmin = true,
+          actorName = "Director",
+          students = emptyList(),
+          courses = listOf(Course(id = "c1", title = "Kotlin", code = "KT1")),
+          testResultsState = UiState.Success(emptyList()),
+          onGrantReexamForStudent = {},
+          onNavigateToTab = { navigatedTab = it },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Dashboard").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("admin_home_category_tabs").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("home_cat_all").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("home_cat_stats").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("home_cat_results").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("open_analytics_tab_button").assertIsDisplayed().performClick()
+    assertEquals(5, navigatedTab)
+  }
+
+  @Test
+  fun `staff home dashboard displays staff dashboard cleanly without redundant options or subtabs`() {
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AdminAnalyticsAndResultsTab(
+          isSuperAdmin = false,
+          actorName = "Prof. Neha",
+          students = emptyList(),
+          courses = emptyList(),
+          testResultsState = UiState.Success(emptyList()),
+          onGrantReexamForStudent = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Staff Dashboard").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("admin_home_category_tabs").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("home_cat_options").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("option_create_course").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `analytics charts tab renders active time bar chart score trend donut and switches timeframes`() {
+    val now = System.currentTimeMillis()
+    val course = Course(id = "c1", title = "Compose UI", code = "CMP-101", materialCount = 4)
+    val student = StudentRecord(
+      id = "s1",
+      fullName = "Aarav Sharma",
+      email = "aarav@institute.edu",
+      licenseExpiryMillis = now + 30L * 86_400_000L,
+      active = true,
+    )
+    val results = listOf(
+      TestResult(
+        id = "r1",
+        studentId = "s1",
+        studentName = "Aarav Sharma",
+        courseId = "c1",
+        courseCode = "CMP-101",
+        courseTitle = "Compose UI",
+        testMode = TestMode.PRACTICE.name,
+        scorePercent = 84,
+        passed = true,
+        durationSeconds = 900L,
+        submittedAtMillis = now - 3_600_000L,
+      ),
+      TestResult(
+        id = "r2",
+        studentId = "s1",
+        studentName = "Aarav Sharma",
+        courseId = "c1",
+        courseCode = "CMP-101",
+        courseTitle = "Compose UI",
+        testMode = TestMode.FINAL.name,
+        scorePercent = 92,
+        passed = true,
+        durationSeconds = 1200L,
+        submittedAtMillis = now - 1_800_000L,
+      ),
+    )
+    composeTestRule.setContent {
+      LearningPortalTheme(darkTheme = true) {
+        AdminAnalyticsChartsTab(
+          isSuperAdmin = true,
+          students = listOf(student),
+          courses = listOf(course),
+          testResultsState = UiState.Success(results),
+          activityLogsState = UiState.Success(emptyList()),
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("analytics_studio_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("analytics_range_7d").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("analytics_kpi_active_time").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_analytics_charts_list")
+      .performScrollToNode(hasTestTag("analytics_active_time_chart"))
+    composeTestRule.onNodeWithTag("analytics_active_time_chart").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_analytics_charts_list")
+      .performScrollToNode(hasTestTag("analytics_score_trend_chart"))
+    composeTestRule.onNodeWithTag("analytics_score_trend_chart").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_analytics_charts_list")
+      .performScrollToNode(hasTestTag("analytics_license_and_activity_card"))
+    composeTestRule.onNodeWithTag("analytics_license_and_activity_card").assertIsDisplayed()
+  }
+
+  @Test
+  fun `admin logs and sync hub switches cleanly across all three category subtabs`() {
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AdminLogsAndSyncHubTab(
+          isSuperAdmin = true,
+          activityLogsState = UiState.Success(emptyList()),
+          syncedSheetUrl = null,
+          syncedSheetAtMillis = null,
+          onSyncGoogleSheet = {},
+          onExportCsvSheet = {},
+          onOpenGoogleSheet = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_activity_logs_lazy_list").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("admin_subtab_sheet_updates").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sync_google_sheet_button").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("launch_app_update_button").fetchSemanticsNodes().size)
+
+    composeTestRule.onNodeWithTag("admin_subtab_app_updates").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("launch_app_update_button").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("sync_google_sheet_button").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `admin exams category tabs switch cleanly between all mcqs and staff directory`() {
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AdminExamsAndStaffTab(
+          isSuperAdmin = true,
+          courses = listOf(Course(id = "c1", title = "Compose", code = "CMP-1")),
+          staffState = UiState.Success(emptyList()),
+          testQuestionsState = UiState.Success(emptyList()),
+          onAddStaffClick = {},
+          onToggleStaffActive = { _, _ -> },
+          onDeleteStaff = {},
+          onAddQuestionClick = {},
+          onDeleteQuestion = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_exams_category_tabs").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("exams_cat_guide").fetchSemanticsNodes().size)
+
+    composeTestRule.onNodeWithTag("exams_cat_mcqs").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("exams_cat_staff").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Institute Staff").assertIsDisplayed()
+  }
+
+  @Test
+  fun `student courses tab switches cleanly across overview courses and focus without guide clutter`() {
+    val c1 = Course(id = "c1", title = "Compose UI", code = "CMP1", category = "Mobile")
+    val student = StudentRecord(
+      id = "s1",
+      fullName = "Riya Patel",
+      email = "riya@gmail.com",
+      enrollmentNumber = "CI-501",
+      assignedCourseIds = listOf("c1"),
+      licenseExpiryMillis = System.currentTimeMillis() + 30L * 86_400_000L,
+      active = true,
+      practiceTestEnabled = true,
+      finalTestEnabled = true,
+    )
+    val profile = UserProfile(
+      id = "u1",
+      uid = "u1",
+      displayName = "Riya Patel",
+      email = "riya@gmail.com",
+      role = UserRole.STUDENT.name,
+    )
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        StudentCoursesTab(
+          profile = profile,
+          studentRecordState = UiState.Success(student),
+          coursesState = UiState.Success(listOf(c1)),
+          onCourseClick = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_view_category_tabs").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("student_view_cat_guide").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("student_view_cat_courses").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("My Assigned Courses").assertIsDisplayed()
+  }
+
+  @Test
+  fun `student tests category tabs switch cleanly between practice and final exams without rules guide`() {
+    val c1 = Course(id = "c1", title = "Compose UI", code = "CMP1", practiceQuestionCount = 3, finalQuestionCount = 5)
+    val student = StudentRecord(
+      id = "s1",
+      fullName = "Riya Patel",
+      email = "riya@gmail.com",
+      assignedCourseIds = listOf("c1"),
+      licenseExpiryMillis = System.currentTimeMillis() + 30L * 86_400_000L,
+      active = true,
+      practiceTestEnabled = true,
+      finalTestEnabled = true,
+    )
+    composeTestRule.setContent {
+      LearningPortalTheme(darkTheme = true) {
+        StudentTestsTab(
+          studentRecord = student,
+          courses = listOf(c1),
+          onStartExam = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_exam_category_tabs").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("exam_cat_guide").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("exam_cat_practice").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("start_practice_c1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("exam_cat_final").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("start_final_c1").assertIsDisplayed()
+  }
+
+  @Test
+  fun `github releases json parser and integration cards render broadcast install and workflow actions`() {
+    val sampleJson = org.json.JSONObject(
+      """
+      {
+        "id": 9001,
+        "tag_name": "v6.0",
+        "name": "Institute Learning Portal v6.0",
+        "body": "<!-- portal-build-code: 6 -->\n<!-- portal-sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef -->\n• Automated GitHub Release APK",
+        "html_url": "https://github.com/acme/portal-android/releases/tag/v6.0",
+        "published_at": "2026-11-30T10:15:00Z",
+        "draft": false,
+        "prerelease": false,
+        "assets": [
+          {
+            "name": "InstituteLearningPortal-v6.0-b6-release.apk",
+            "browser_download_url": "https://github.com/acme/portal-android/releases/download/v6.0/InstituteLearningPortal-v6.0-b6-release.apk",
+            "size": 15728640,
+            "content_type": "application/vnd.android.package-archive"
+          }
+        ]
+      }
+      """.trimIndent()
+    )
+    val parsed = GitHubReleasesClient.parseReleaseJson("acme/portal-android", sampleJson)
+    assertNotNull(parsed)
+    assertEquals(6, parsed!!.versionCode)
+    assertEquals("6.0", parsed.versionName)
+    assertEquals("• Automated GitHub Release APK", parsed.releaseNotes)
+    assertTrue(parsed.hasInstallableApk)
+    assertEquals(
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      parsed.apkAsset?.sha256Digest,
+    )
+
+    var broadcasted: GitHubReleaseInfo? = null
+    var installed: GitHubReleaseInfo? = null
+    var copiedMsg = ""
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        androidx.compose.foundation.layout.Column(
+          modifier = androidx.compose.ui.Modifier.verticalScroll(
+            androidx.compose.foundation.rememberScrollState()
+          )
+        ) {
+          GitHubReleasesIntegrationCard(
+            isSuperAdmin = true,
+            savedRepoSlug = "acme/portal-android",
+            fetchState = GitHubReleaseFetchState.Loaded(
+              repoSlug = "acme/portal-android",
+              latestRelease = parsed,
+              recentReleases = listOf(parsed),
+              syncedAtMillis = System.currentTimeMillis(),
+            ),
+            currentVersionCode = 5,
+            onSyncGitHubRepo = {},
+            onBroadcastGitHubRelease = { broadcasted = it },
+            onInstallGitHubRelease = { installed = it },
+            onOpenGitHubUrl = {},
+          )
+          GitHubWorkflowSetupCard(
+            currentVersionCode = 5,
+            onCommandCopied = { copiedMsg = it },
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("github_releases_integration_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("github_latest_release_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("github_publish_release_button").performScrollTo().performClick()
+    assertEquals(parsed.id, broadcasted?.id)
+    composeTestRule.onNodeWithTag("github_install_apk_button").performScrollTo().performClick()
+    assertEquals(parsed.id, installed?.id)
+    composeTestRule.onNodeWithTag("github_workflow_setup_card").performScrollTo().assertIsDisplayed()
   }
 }

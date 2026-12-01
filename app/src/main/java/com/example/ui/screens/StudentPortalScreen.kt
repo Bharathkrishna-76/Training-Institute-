@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -41,24 +45,39 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +85,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -82,6 +102,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +110,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -96,6 +118,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -109,6 +132,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.StudyPreferences
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
@@ -117,22 +141,58 @@ import com.example.data.model.TestMode
 import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.components.AccentRailCard
+import com.example.ui.components.AdaptiveActionPair
 import com.example.ui.components.AnimatedExamTimer
+import com.example.ui.components.CourseListSkeleton
+import com.example.ui.components.DashboardMetricsSkeleton
+import com.example.ui.components.ExamSessionSkeleton
+import com.example.ui.components.GradientHeroBannerCard
+import com.example.ui.components.IconBadgeStyle
+import com.example.ui.components.MaterialListSkeleton
+import com.example.ui.components.OutlinedEditorialCard
+import com.example.ui.components.PortalOutlinedActionButton
+import com.example.ui.components.PortalPrimaryButton
+import com.example.ui.components.PortalSoftActionButton
+import com.example.ui.components.ProvidePortalLayoutMetrics
+import com.example.ui.components.ResponsiveDialogBody
+import com.example.ui.components.StylishIconBadge
+import com.example.ui.components.TonalInsetCard
+import com.example.ui.components.currentPortalLayoutMetrics
 import com.example.ui.components.AppUpdateNotificationBanner
+import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.AuroraBackground
+import com.example.ui.components.CategorizedOptionItem
+import com.example.ui.components.CategorizedOptionsSection
 import com.example.ui.components.CategorySectionHeader
 import com.example.ui.components.CourseSummaryCard
+import com.example.ui.components.DesignerSymbolButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InAppDocumentPreviewDialog
 import com.example.ui.components.InitialsMonogram
 import com.example.ui.components.LicenseStatusBadge
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
+import com.example.ui.components.PortalCategorizedDrawerSheet
+import com.example.ui.components.PortalCategoryTabItem
+import com.example.ui.components.PortalCategoryTabStrip
+import com.example.ui.components.PortalCurvedBottomNavBar
+import com.example.ui.components.PortalCurvedNavItem
+import com.example.ui.components.PortalDrawerCategory
+import com.example.ui.components.PortalDrawerEntry
+import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.PortalWishesCatalog
 import com.example.ui.components.SecureDialogWindowFlag
+import com.example.ui.components.StudentStudyHubCard
+import com.example.ui.components.StudyFocusTimerDialog
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
@@ -143,6 +203,17 @@ import com.example.ui.viewmodel.ExamSessionState
 import com.example.ui.viewmodel.MaterialOpenState
 import com.example.ui.viewmodel.StudentPortalViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private data class StudentRoleNavItem(
+  val index: Int,
+  val label: String,
+  val railLabel: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+  val contentDescription: String,
+  val testTag: String,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,6 +222,7 @@ fun StudentPortalScreen(
   viewModel: StudentPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
+  openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -167,18 +239,72 @@ fun StudentPortalScreen(
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showUpdateDialog by remember { mutableStateOf(false) }
-  var dismissedUpdateVersionCode by rememberSaveable { mutableIntStateOf(0) }
+  var showGlobalFocusTimer by remember { mutableStateOf(false) }
+  var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   val snackbarHostState = remember { SnackbarHostState() }
+  val coroutineScope = rememberCoroutineScope()
+
+  val userKey = profile.email.ifBlank { profile.uid }
+  var quickFocusSessions by remember(userKey) {
+    mutableIntStateOf(StudyPreferences.loadFocusSessions(context, userKey))
+  }
+  var quickFocusMinutes by remember(userKey) {
+    mutableIntStateOf(StudyPreferences.loadFocusMinutes(context, userKey))
+  }
+  if (showGlobalFocusTimer) {
+    StudyFocusTimerDialog(
+      completedSessions = quickFocusSessions,
+      completedMinutes = quickFocusMinutes,
+      onSessionCompleted = { durationMinutes ->
+        val (sessions, mins) = StudyPreferences.recordCompletedFocusSession(context, userKey, durationMinutes)
+        quickFocusSessions = sessions
+        quickFocusMinutes = mins
+      },
+      onDismiss = { showGlobalFocusTimer = false },
+    )
+  }
 
   val studentRecord = (studentRecordState as? UiState.Success)?.data
   val enrolledCourses = (enrolledCoursesState as? UiState.Success)?.data.orEmpty()
   val selectedCourse = enrolledCourses.firstOrNull { it.id == selectedCourseId }
   val isUpdateAvailable = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
 
-  LaunchedEffect(isUpdateAvailable, appUpdateRelease?.versionCode, appUpdateRelease?.mandatory) {
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    val rel = appUpdateRelease
+    if (granted && isUpdateAvailable && rel != null) {
+      AppUpdateNotificationHelper.notifyUpdateAvailable(context, rel)
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    AppUpdateNotificationHelper.ensureChannel(context)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      !AppUpdateNotificationHelper.hasNotificationPermission(context)
+    ) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  LaunchedEffect(openUpdateRequestId, isUpdateAvailable) {
+    if (openUpdateRequestId > 0 && isUpdateAvailable) {
+      showUpdateDialog = true
+    }
+  }
+
+  LaunchedEffect(
+    isUpdateAvailable,
+    appUpdateRelease?.versionCode,
+    appUpdateRelease?.publishedAtMillis,
+    appUpdateRelease?.mandatory,
+    appUpdateRelease?.downloadUrl,
+  ) {
     val rel = appUpdateRelease
     if (isUpdateAvailable && rel != null) {
-      if (rel.mandatory || rel.versionCode != dismissedUpdateVersionCode) {
+      AppUpdateNotificationHelper.notifyUpdateAvailable(context, rel)
+      val releaseKey = "${rel.versionCode}_${rel.publishedAtMillis}"
+      if (rel.mandatory || releaseKey != dismissedUpdateKey) {
         showUpdateDialog = true
       }
     }
@@ -199,9 +325,8 @@ fun StudentPortalScreen(
       release = activeRelease,
       currentVersionName = BuildConfig.VERSION_NAME,
       currentVersionCode = BuildConfig.VERSION_CODE,
-      onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
       onDismiss = {
-        dismissedUpdateVersionCode = activeRelease.versionCode
+        dismissedUpdateKey = "${activeRelease.versionCode}_${activeRelease.publishedAtMillis}"
         showUpdateDialog = false
       },
     )
@@ -258,97 +383,251 @@ fun StudentPortalScreen(
     BackHandler { viewModel.selectCourse(null) }
   }
 
-  AuroraBackground {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-      val isExpanded = maxWidth >= 640.dp
+  val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+  BackHandler(enabled = drawerState.isOpen) {
+    coroutineScope.launch { drawerState.close() }
+  }
+  val closeAndRun: (() -> Unit) -> Unit = { action ->
+    coroutineScope.launch {
+      drawerState.close()
+      action()
+    }
+  }
 
+  val studentSidebarCategories = remember(
+    selectedTab,
+    enrolledCourses.size,
+    hasTestAccess,
+    quickFocusSessions,
+    tokens,
+  ) {
+    buildList {
+      add(
+        PortalDrawerCategory(
+          title = "Learning",
+          accentColor = tokens.tealAccent,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "stu_sb_courses",
+              label = "My Courses",
+              icon = Icons.Filled.MenuBook,
+              selected = selectedTab == 0,
+              badgeText = "${enrolledCourses.size}",
+              testTag = "sidebar_item_courses",
+              onClick = { closeAndRun { selectedTab = 0 } },
+            ),
+            PortalDrawerEntry(
+              id = "stu_sb_focus",
+              label = "Study Focus Timer",
+              icon = Icons.Filled.Timer,
+              badgeText = if (quickFocusSessions > 0) "$quickFocusSessions" else null,
+              accentColor = tokens.amberAccent,
+              testTag = "sidebar_item_focus",
+              onClick = { closeAndRun { showGlobalFocusTimer = true } },
+            ),
+          ),
+        )
+      )
+      if (hasTestAccess) {
+        add(
+          PortalDrawerCategory(
+            title = "Assessments",
+            accentColor = tokens.roseAccent,
+            items = listOf(
+              PortalDrawerEntry(
+                id = "stu_sb_exams",
+                label = "Online Exams",
+                icon = Icons.Filled.Quiz,
+                selected = selectedTab == 2,
+                badgeText = "OPEN",
+                testTag = "sidebar_item_exams",
+                onClick = { closeAndRun { selectedTab = 2 } },
+              ),
+            ),
+          )
+        )
+      }
+      add(
+        PortalDrawerCategory(
+          title = "Account & App",
+          accentColor = tokens.primaryAccent,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "stu_sb_profile",
+              label = "Profile & License",
+              icon = Icons.Filled.Person,
+              selected = selectedTab == 1,
+              testTag = "sidebar_item_profile",
+              onClick = { closeAndRun { selectedTab = 1 } },
+            ),
+            PortalDrawerEntry(
+              id = "stu_sb_updates",
+              label = "Check for Updates",
+              icon = Icons.Filled.SystemUpdate,
+              accentColor = tokens.cyanAccent,
+              testTag = "sidebar_item_updates",
+              onClick = {
+                closeAndRun {
+                  viewModel.checkForAppUpdates(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    context = context,
+                  ) { available, message, release ->
+                    if (available && release != null) {
+                      AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                      showUpdateDialog = true
+                    }
+                    coroutineScope.launch {
+                      snackbarHostState.showSnackbar(message)
+                    }
+                  }
+                }
+              },
+            ),
+            PortalDrawerEntry(
+              id = "stu_sb_signout",
+              label = "Sign Out",
+              icon = Icons.AutoMirrored.Filled.Logout,
+              isDanger = true,
+              testTag = "sidebar_item_sign_out",
+              onClick = { closeAndRun { onSignOut() } },
+            ),
+          ),
+        )
+      )
+    }
+  }
+
+  AuroraBackground {
+    ProvidePortalLayoutMetrics(modifier = Modifier.fillMaxSize()) { metrics ->
+      val isExpanded = metrics.useNavigationRail
+
+      ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = selectedCourse == null,
+        drawerContent = {
+          PortalCategorizedDrawerSheet(
+            userName = studentRecord?.fullName ?: profile.displayName,
+            userEmail = profile.email,
+            roleLabel = "Student Learner",
+            categories = studentSidebarCategories,
+          )
+        },
+      ) {
       Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-          TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-              containerColor = tokens.glassSurfaceElevated,
-              scrolledContainerColor = tokens.glassSurfaceElevated,
-              titleContentColor = MaterialTheme.colorScheme.onSurface,
-              navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-              actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-            title = {
-              Column {
-                Text(
-                  text = selectedCourse?.title ?: "Student Learning Portal",
-                  style = MaterialTheme.typography.titleLarge,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = selectedCourse?.let { "${it.code} • ${it.category} • ${it.instructor}" }
-                    ?: (studentRecord?.fullName ?: profile.displayName),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            },
-            navigationIcon = {
-              if (selectedCourse != null) {
-                IconButton(onClick = { viewModel.selectCourse(null) }) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to courses",
+          Column(modifier = Modifier.fillMaxWidth()) {
+            TopAppBar(
+              colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = tokens.glassSurfaceElevated,
+                scrolledContainerColor = tokens.glassSurfaceElevated,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+              ),
+              title = {
+                Column {
+                  Text(
+                    text = selectedCourse?.title ?: "Learning Portal",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = selectedCourse?.let { "${it.code} • ${it.category}" }
+                      ?: (studentRecord?.fullName ?: profile.displayName),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
-              }
-            },
-            actions = {
-              ThemeToggleButton(
-                themePreference = themePreference,
-                onCycleTheme = onCycleTheme,
-              )
-              Spacer(Modifier.width(4.dp))
-              IconButton(
-                onClick = onSignOut,
-                modifier = Modifier.testTag("student_sign_out_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.Logout,
-                  contentDescription = stringResource(R.string.sign_out),
+              },
+              navigationIcon = {
+                if (selectedCourse != null) {
+                  IconButton(onClick = { viewModel.selectCourse(null) }) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                      contentDescription = "Back to courses",
+                    )
+                  }
+                } else {
+                  IconButton(
+                    onClick = { coroutineScope.launch { drawerState.open() } },
+                    modifier = Modifier.testTag("portal_drawer_menu_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Menu,
+                      contentDescription = "Open navigation sidebar",
+                    )
+                  }
+                }
+              },
+              actions = {
+                ThemeToggleButton(
+                  themePreference = themePreference,
+                  onCycleTheme = onCycleTheme,
                 )
-              }
-            },
-          )
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                  onClick = onSignOut,
+                  modifier = Modifier.testTag("student_sign_out_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = stringResource(R.string.sign_out),
+                  )
+                }
+              },
+            )
+            HorizontalDivider(thickness = 1.dp, color = tokens.glassBorder)
+          }
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
-            val dockColors = portalDockItemColors()
-            PortalFloatingDock {
-              NavigationBarItem(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                icon = { Icon(Icons.Filled.MenuBook, contentDescription = "My Courses") },
-                label = { Text("Courses", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("student_tab_courses"),
+            val leftItems = listOf(
+              PortalCurvedNavItem(
+                index = 0,
+                label = "Learn",
+                selectedIcon = Icons.Filled.MenuBook,
+                unselectedIcon = Icons.Outlined.MenuBook,
+                contentDescription = "My Courses & Study Notes",
+                testTag = "student_tab_courses",
               )
-              if (hasTestAccess) {
-                NavigationBarItem(
-                  selected = selectedTab == 2,
-                  onClick = { selectedTab = 2 },
-                  icon = { Icon(Icons.Filled.Quiz, contentDescription = "Online Tests") },
-                  label = { Text("Tests", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                  colors = dockColors,
-                  modifier = Modifier.testTag("student_tab_tests"),
-                )
-              }
-              NavigationBarItem(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                icon = { Icon(Icons.Filled.Person, contentDescription = "My Profile") },
-                label = { Text("Profile", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("student_tab_profile"),
+            )
+            val rightItems = listOf(
+              PortalCurvedNavItem(
+                index = 1,
+                label = "Account",
+                selectedIcon = Icons.Filled.Person,
+                unselectedIcon = Icons.Outlined.Person,
+                contentDescription = "My Profile & App Updates",
+                testTag = "student_tab_profile",
               )
-            }
+            )
+            PortalCurvedBottomNavBar(
+              leftItems = leftItems,
+              rightItems = rightItems,
+              selectedIndex = selectedTab,
+              onSelect = { selectedTab = it },
+              centerIcon = if (hasTestAccess) Icons.Filled.Quiz else Icons.Filled.Timer,
+              centerContentDescription = if (hasTestAccess) "Practice & Final Online Exams" else "Study Focus Timer",
+              centerTag = if (hasTestAccess) "student_tab_tests" else "student_center_focus_fab",
+              onCenterClick = {
+                if (hasTestAccess) {
+                  selectedTab = 2
+                } else {
+                  showGlobalFocusTimer = true
+                }
+              },
+              centerSelected = if (hasTestAccess) selectedTab == 2 else showGlobalFocusTimer,
+              centerLabel = if (hasTestAccess) "Exams" else "Focus",
+            )
           }
         },
       ) { innerPadding ->
@@ -358,30 +637,78 @@ fun StudentPortalScreen(
             .padding(innerPadding),
         ) {
           if (isExpanded && selectedCourse == null) {
-            NavigationRail(
-              containerColor = tokens.glassSurfaceElevated,
-              modifier = Modifier.fillMaxHeight(),
-            ) {
-              NavigationRailItem(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                icon = { Icon(Icons.Filled.MenuBook, contentDescription = "My Courses") },
-                label = { Text("Courses") },
+            val studentNavItems = buildList {
+              add(
+                StudentRoleNavItem(
+                  index = 0,
+                  label = "Learn",
+                  railLabel = "Courses",
+                  selectedIcon = Icons.Filled.MenuBook,
+                  unselectedIcon = Icons.Outlined.MenuBook,
+                  contentDescription = "My Courses & Study Notes",
+                  testTag = "student_tab_courses",
+                )
               )
               if (hasTestAccess) {
-                NavigationRailItem(
-                  selected = selectedTab == 2,
-                  onClick = { selectedTab = 2 },
-                  icon = { Icon(Icons.Filled.Quiz, contentDescription = "Online Tests") },
-                  label = { Text("Tests") },
+                add(
+                  StudentRoleNavItem(
+                    index = 2,
+                    label = "Exams",
+                    railLabel = "Online Tests",
+                    selectedIcon = Icons.Filled.Quiz,
+                    unselectedIcon = Icons.Outlined.Quiz,
+                    contentDescription = "Practice & Final Online Exams",
+                    testTag = "student_tab_tests",
+                  )
                 )
               }
-              NavigationRailItem(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                icon = { Icon(Icons.Filled.Person, contentDescription = "My Profile") },
-                label = { Text("Profile") },
+              add(
+                StudentRoleNavItem(
+                  index = 1,
+                  label = "Account",
+                  railLabel = "Profile",
+                  selectedIcon = Icons.Filled.Person,
+                  unselectedIcon = Icons.Outlined.Person,
+                  contentDescription = "My Profile & App Updates",
+                  testTag = "student_tab_profile",
+                )
               )
+            }
+            NavigationRail(
+              containerColor = tokens.glassSurfaceElevated,
+              contentColor = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.fillMaxHeight(),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxHeight()
+                  .verticalScroll(rememberScrollState())
+                  .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                studentNavItems.forEach { navItem ->
+                  val isSelected = selectedTab == navItem.index
+                  NavigationRailItem(
+                    selected = isSelected,
+                    onClick = { selectedTab = navItem.index },
+                    icon = {
+                      Icon(
+                        imageVector = if (isSelected) navItem.selectedIcon else navItem.unselectedIcon,
+                        contentDescription = navItem.contentDescription,
+                      )
+                    },
+                    label = {
+                      Text(
+                        text = navItem.railLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    modifier = Modifier.testTag(navItem.testTag),
+                  )
+                }
+              }
             }
           }
 
@@ -398,7 +725,8 @@ fun StudentPortalScreen(
             ) {
               if (materialOpenState is MaterialOpenState.Loading) {
                 Surface(
-                  color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Row(
@@ -420,7 +748,7 @@ fun StudentPortalScreen(
                 AppUpdateNotificationBanner(
                   release = activeRelease,
                   currentVersionName = BuildConfig.VERSION_NAME,
-                  onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+                  onInstallClick = { showUpdateDialog = true },
                   onDetailsClick = { showUpdateDialog = true },
                 )
               }
@@ -450,6 +778,7 @@ fun StudentPortalScreen(
                       studentRecordState = studentRecordState,
                       coursesState = enrolledCoursesState,
                       onCourseClick = { course -> viewModel.selectCourse(course.id) },
+                      onNavigateToTab = { selectedTab = it },
                     )
                     2 -> {
                       val activeStudent = studentRecord
@@ -468,7 +797,22 @@ fun StudentPortalScreen(
                       studentRecord = studentRecord,
                       assignedCourseCount = enrolledCourses.size,
                       appUpdateRelease = appUpdateRelease,
-                      onInstallUpdate = { url -> openAppUpdateLink(context, url) },
+                      onInstallUpdate = { _ -> showUpdateDialog = true },
+                      onCheckUpdates = {
+                        viewModel.checkForAppUpdates(
+                          currentVersionCode = BuildConfig.VERSION_CODE,
+                          currentVersionName = BuildConfig.VERSION_NAME,
+                          context = context,
+                        ) { available, message, release ->
+                          if (available && release != null) {
+                            AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                            showUpdateDialog = true
+                          }
+                          coroutineScope.launch {
+                            snackbarHostState.showSnackbar(message)
+                          }
+                        }
+                      },
                       onSignOut = onSignOut,
                     )
                   }
@@ -477,6 +821,7 @@ fun StudentPortalScreen(
             }
           }
         }
+      }
       }
     }
   }
@@ -490,202 +835,238 @@ internal fun StudentTestsTab(
 ) {
   val tokens = LocalPortalGlassTokens.current
   val isLicenseBlocked = studentRecord.isLicenseExpired()
+  var selectedExamCategory by remember { mutableStateOf("all") }
 
+  val examCategoryTabs = remember(
+    studentRecord.practiceTestEnabled,
+    studentRecord.finalTestEnabled,
+    studentRecord.reexamEnabled,
+  ) {
+    buildList {
+      add(PortalCategoryTabItem("all", "All Exams", Icons.Filled.Dashboard, testTag = "exam_cat_all"))
+      if (studentRecord.practiceTestEnabled) {
+        add(PortalCategoryTabItem("practice", "Practice", Icons.Filled.Quiz, testTag = "exam_cat_practice"))
+      }
+      if (studentRecord.finalTestEnabled || studentRecord.reexamEnabled) {
+        add(PortalCategoryTabItem("final", "Final & Reexam", Icons.Filled.FactCheck, testTag = "exam_cat_final"))
+      }
+    }
+  }
+
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("student_tests_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    contentPadding = metrics.listContentPadding(hasFab = false),
+    verticalArrangement = Arrangement.spacedBy(if (metrics.isVeryCompactWidth) 8.dp else 14.dp),
   ) {
     item {
-      GlassCard(
+      GradientHeroBannerCard(
+        accentColor = tokens.successText,
         modifier = Modifier
           .fillMaxWidth()
           .testTag("pre_exam_best_wishes_banner"),
-        accentColor = tokens.successText,
       ) {
         Column(
-          modifier = Modifier.padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.padding(
+            horizontal = if (metrics.isVeryCompactWidth) 12.dp else 16.dp,
+            vertical = if (metrics.isVeryCompactWidth) 10.dp else 14.dp,
+          ),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
           Text(
             text = PortalWishesCatalog.examBestWishesGreeting(studentRecord.fullName),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = tokens.successText,
+            color = Color.White,
           )
           Text(
             text = "Read each question carefully before submitting.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.White.copy(alpha = 0.88f),
           )
         }
       }
     }
 
     item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentColor = tokens.primaryAccent,
-      ) {
-        Row(
-          modifier = Modifier.padding(14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Security,
-            contentDescription = null,
-            tint = tokens.primaryAccent,
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Randomized Online MCQ Exams",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "Questions and option choices are randomized for every student. Final Exam results are reviewed exclusively by Staff and Super Admin.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
+      PortalCategoryTabStrip(
+        tabs = examCategoryTabs,
+        selectedKey = selectedExamCategory,
+        onSelect = { selectedExamCategory = it },
+        modifier = Modifier.testTag("student_exam_category_tabs"),
+      )
     }
 
-    if (isLicenseBlocked) {
-      item {
-        Surface(
-          color = tokens.dangerBg,
-          shape = MaterialTheme.shapes.medium,
+    item {
+      Surface(
+          color = tokens.primaryAccentBg,
+          shape = RoundedCornerShape(10.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(
-            text = "Your license has expired or is inactive. Contact your institute administrator to unlock online exams.",
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.dangerText,
-            modifier = Modifier.padding(14.dp),
-          )
-        }
-      }
-    }
-
-    if (courses.isEmpty()) {
-      item {
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
-          Text(
-            text = "No courses assigned yet. Once assigned, your permitted Practice and Final exams will appear here.",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(18.dp),
-          )
-        }
-      }
-    } else {
-      items(courses, key = { "exam_course_${it.id}" }) { course ->
-        GlassCard(
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("student_exam_course_${course.id}"),
-          accentColor = tokens.primaryAccent,
-        ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Column {
-              Text(
-                text = "${course.code} • ${course.category}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = course.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-              )
-            }
+            Icon(
+              imageVector = Icons.Filled.Security,
+              contentDescription = null,
+              tint = tokens.primaryAccent,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Randomized Online MCQ Exams • Auto-Validated",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              color = tokens.primaryAccent,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
 
-            // Practice Test: shows question qty, timer, 1-time vs multi-times attempt counter
-            if (studentRecord.practiceTestEnabled) {
-              val practiceQty = studentRecord.effectiveQuestionCount(course.practiceQuestionCount, TestMode.PRACTICE)
-              val practiceTimeMin = studentRecord.timeLimitMinutesFor(TestMode.PRACTICE)
-              val attemptLabel = if (studentRecord.practiceAllowMultiple) {
-                "Multiple (${studentRecord.practiceAttemptsUsed} taken)"
-              } else {
-                "1 Time (${studentRecord.practiceAttemptsUsed}/1)"
+      if (isLicenseBlocked) {
+        item {
+          Surface(
+            color = tokens.dangerBg,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "Your license has expired or is inactive. Contact your institute administrator to unlock online exams.",
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.dangerText,
+              modifier = Modifier.padding(14.dp),
+            )
+          }
+        }
+      }
+
+      if (courses.isEmpty()) {
+        item {
+          TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+              text = "No courses assigned yet. Once assigned, your permitted Practice and Final exams will appear here.",
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.padding(18.dp),
+            )
+          }
+        }
+      } else {
+        items(courses, key = { "exam_course_${it.id}" }) { course ->
+          val showPractice = (selectedExamCategory == "all" || selectedExamCategory == "practice") && studentRecord.practiceTestEnabled
+          val showFinal = (selectedExamCategory == "all" || selectedExamCategory == "final") && studentRecord.finalTestEnabled
+          val showReexam = (selectedExamCategory == "all" || selectedExamCategory == "final") && studentRecord.reexamEnabled
+
+          if (showPractice || showFinal || showReexam) {
+            AccentRailCard(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("student_exam_course_${course.id}"),
+              accentColor = tokens.primaryAccent,
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(metrics.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Column {
+                  Text(
+                    text = "${course.code} • ${course.category}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = course.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+
+                // Practice Test: shows question qty, timer, 1-time vs multi-times attempt counter
+                if (showPractice) {
+                  val practiceQty = studentRecord.effectiveQuestionCount(course.practiceQuestionCount, TestMode.PRACTICE)
+                  val practiceTimeMin = studentRecord.timeLimitMinutesFor(TestMode.PRACTICE)
+                  val attemptLabel = if (studentRecord.practiceAllowMultiple) {
+                    "Multiple (${studentRecord.practiceAttemptsUsed} taken)"
+                  } else {
+                    "1 Time (${studentRecord.practiceAttemptsUsed}/1)"
+                  }
+                  val canStartPractice = !isLicenseBlocked && practiceQty > 0L && studentRecord.canTakePracticeExam()
+                  ExamModeActionRow(
+                    title = TestMode.PRACTICE.label,
+                    questionCount = practiceQty,
+                    timeLimitMinutes = practiceTimeMin,
+                    extraBadge = attemptLabel,
+                    badgeColor = tokens.warningBg,
+                    badgeTextColor = tokens.warningText,
+                    enabled = canStartPractice,
+                    buttonTag = "start_practice_${course.id}",
+                    buttonText = when {
+                      practiceQty <= 0L -> "No Questions"
+                      !studentRecord.canTakePracticeExam() -> "Attempt Used"
+                      else -> "Start Test"
+                    },
+                    onStart = { onStartExam(course, TestMode.PRACTICE) },
+                  )
+                }
+
+                // Final Completion Exam: shows question qty, timer, 1-attempt lock
+                if (showFinal) {
+                  val finalQty = studentRecord.effectiveQuestionCount(course.finalQuestionCount, TestMode.FINAL)
+                  val finalTimeMin = studentRecord.timeLimitMinutesFor(TestMode.FINAL)
+                  val finalAttemptLabel = "1 Attempt (${studentRecord.finalAttemptsUsed}/1)"
+                  val canStartFinal = !isLicenseBlocked && finalQty > 0L && studentRecord.canTakeFinalExam()
+                  ExamModeActionRow(
+                    title = TestMode.FINAL.label,
+                    questionCount = finalQty,
+                    timeLimitMinutes = finalTimeMin,
+                    extraBadge = finalAttemptLabel,
+                    badgeColor = tokens.primaryAccentBg,
+                    badgeTextColor = tokens.primaryAccent,
+                    enabled = canStartFinal,
+                    buttonTag = "start_final_${course.id}",
+                    buttonText = when {
+                      finalQty <= 0L -> "No Questions"
+                      !studentRecord.canTakeFinalExam() -> "Completed"
+                      else -> "Start Test"
+                    },
+                    onStart = { onStartExam(course, TestMode.FINAL) },
+                  )
+                }
+
+                // Reexamination: visible when Admin or Staff grants Reexamination access
+                if (showReexam) {
+                  val reexamQty = studentRecord.effectiveQuestionCount(course.finalQuestionCount, TestMode.REEXAM)
+                  val reexamTimeMin = studentRecord.timeLimitMinutesFor(TestMode.REEXAM)
+                  ExamModeActionRow(
+                    title = "Reexamination (Approved Retake)",
+                    questionCount = reexamQty,
+                    timeLimitMinutes = reexamTimeMin,
+                    extraBadge = "Taken: ${studentRecord.reexamAttemptsUsed}x",
+                    badgeColor = tokens.dangerBg,
+                    badgeTextColor = tokens.dangerText,
+                    enabled = !isLicenseBlocked && reexamQty > 0L && studentRecord.canTakeReexam(),
+                    buttonTag = "start_reexam_${course.id}",
+                    buttonText = if (reexamQty <= 0L) "No Questions" else "Start Reexam",
+                    onStart = { onStartExam(course, TestMode.REEXAM) },
+                  )
+                }
               }
-              val canStartPractice = !isLicenseBlocked && practiceQty > 0L && studentRecord.canTakePracticeExam()
-              ExamModeActionRow(
-                title = TestMode.PRACTICE.label,
-                questionCount = practiceQty,
-                timeLimitMinutes = practiceTimeMin,
-                extraBadge = attemptLabel,
-                badgeColor = tokens.warningBg,
-                badgeTextColor = tokens.warningText,
-                enabled = canStartPractice,
-                buttonTag = "start_practice_${course.id}",
-                buttonText = when {
-                  practiceQty <= 0L -> "No Questions"
-                  !studentRecord.canTakePracticeExam() -> "Attempt Used"
-                  else -> "Start Test"
-                },
-                onStart = { onStartExam(course, TestMode.PRACTICE) },
-              )
-            }
-
-            // Final Completion Exam: shows question qty, timer, 1-attempt lock
-            if (studentRecord.finalTestEnabled) {
-              val finalQty = studentRecord.effectiveQuestionCount(course.finalQuestionCount, TestMode.FINAL)
-              val finalTimeMin = studentRecord.timeLimitMinutesFor(TestMode.FINAL)
-              val finalAttemptLabel = "1 Attempt (${studentRecord.finalAttemptsUsed}/1)"
-              val canStartFinal = !isLicenseBlocked && finalQty > 0L && studentRecord.canTakeFinalExam()
-              ExamModeActionRow(
-                title = TestMode.FINAL.label,
-                questionCount = finalQty,
-                timeLimitMinutes = finalTimeMin,
-                extraBadge = finalAttemptLabel,
-                badgeColor = tokens.primaryAccentBg,
-                badgeTextColor = tokens.primaryAccent,
-                enabled = canStartFinal,
-                buttonTag = "start_final_${course.id}",
-                buttonText = when {
-                  finalQty <= 0L -> "No Questions"
-                  !studentRecord.canTakeFinalExam() -> "Completed"
-                  else -> "Start Test"
-                },
-                onStart = { onStartExam(course, TestMode.FINAL) },
-              )
-            }
-
-            // Reexamination: visible when Admin or Staff grants Reexamination access
-            if (studentRecord.reexamEnabled) {
-              val reexamQty = studentRecord.effectiveQuestionCount(course.finalQuestionCount, TestMode.REEXAM)
-              val reexamTimeMin = studentRecord.timeLimitMinutesFor(TestMode.REEXAM)
-              ExamModeActionRow(
-                title = "Reexamination (Approved Retake)",
-                questionCount = reexamQty,
-                timeLimitMinutes = reexamTimeMin,
-                extraBadge = "Taken: ${studentRecord.reexamAttemptsUsed}x",
-                badgeColor = tokens.dangerBg,
-                badgeTextColor = tokens.dangerText,
-                enabled = !isLicenseBlocked && reexamQty > 0L && studentRecord.canTakeReexam(),
-                buttonTag = "start_reexam_${course.id}",
-                buttonText = if (reexamQty <= 0L) "No Questions" else "Start Reexam",
-                onStart = { onStartExam(course, TestMode.REEXAM) },
-              )
             }
           }
         }
       }
-    }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExamModeActionRow(
   title: String,
@@ -699,30 +1080,26 @@ private fun ExamModeActionRow(
   extraBadge: String? = null,
   buttonText: String = if (questionCount <= 0L) "No Questions" else "Start Test",
 ) {
+  val metrics = currentPortalLayoutMetrics()
+  val tokens = LocalPortalGlassTokens.current
   Surface(
     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-    shape = MaterialTheme.shapes.small,
+    shape = RoundedCornerShape(14.dp),
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val infoColumn: @Composable (Modifier) -> Unit = { colModifier ->
       Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = colModifier,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         Text(
           text = title,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.SemiBold,
         )
-        Row(
+        FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Surface(color = badgeColor, shape = RoundedCornerShape(6.dp)) {
             Text(
@@ -755,19 +1132,30 @@ private fun ExamModeActionRow(
           )
         }
       }
-      Spacer(Modifier.width(12.dp))
-      Button(
+    }
+
+    val startButton: @Composable (Modifier) -> Unit = { btnModifier ->
+      DesignerSymbolButton(
+        icon = if (enabled) Icons.Filled.PlayArrow else Icons.Filled.CheckCircle,
+        contentDescription = "$title — $buttonText",
         onClick = onStart,
         enabled = enabled,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .bounceClick(enabled)
-          .testTag(buttonTag),
-      ) {
-        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(buttonText)
-      }
+        accentColor = if (enabled) badgeTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        filled = enabled,
+        modifier = btnModifier.testTag(buttonTag),
+      )
+    }
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(if (metrics.isVeryCompactWidth) 10.dp else 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      infoColumn(Modifier.weight(1f))
+      Spacer(Modifier.width(8.dp))
+      startButton(Modifier)
     }
   }
 }
@@ -835,6 +1223,7 @@ internal fun OnlineMcqExamDialog(
     },
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = false,
       dismissOnBackPress = examSessionState !is ExamSessionState.InProgress,
       dismissOnClickOutside = false,
     ),
@@ -843,57 +1232,56 @@ internal fun OnlineMcqExamDialog(
     SecureDialogWindowFlag()
 
     val tokens = LocalPortalGlassTokens.current
+    val dialogMetrics = currentPortalLayoutMetrics()
     Surface(
       modifier = Modifier
         .fillMaxSize()
-        .padding(12.dp),
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .imePadding()
+        .padding(if (dialogMetrics.isVeryCompactWidth) 6.dp else 12.dp),
       shape = MaterialTheme.shapes.large,
       color = MaterialTheme.colorScheme.surface,
       contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
       when (examSessionState) {
         is ExamSessionState.Loading -> {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-              modifier = Modifier.padding(24.dp),
-            ) {
-              CircularProgressIndicator()
-              Text(
-                text = "Preparing randomized ${examSessionState.testMode.label}...",
-                style = MaterialTheme.typography.titleMedium,
-              )
-              Text(
-                text = PortalWishesCatalog.examBestWishesGreeting(),
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.successText,
-                fontWeight = FontWeight.SemiBold,
-              )
-            }
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Center,
+          ) {
+            ExamSessionSkeleton(
+              title = "Preparing randomized ${examSessionState.testMode.label}...",
+              wishText = PortalWishesCatalog.examBestWishesGreeting(),
+            )
           }
         }
         is ExamSessionState.Error -> {
           Column(
             modifier = Modifier
               .fillMaxSize()
+              .verticalScroll(rememberScrollState())
               .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            Icon(
-              imageVector = Icons.Filled.WarningAmber,
+            StylishIconBadge(
+              icon = Icons.Filled.WarningAmber,
               contentDescription = null,
-              tint = MaterialTheme.colorScheme.error,
-              modifier = Modifier.size(48.dp),
+              accentColor = MaterialTheme.colorScheme.error,
+              style = IconBadgeStyle.RINGED_CIRCLE,
+              size = 64.dp,
+              iconSize = 32.dp,
             )
             Spacer(Modifier.height(12.dp))
             Text(
               text = examSessionState.message,
               style = MaterialTheme.typography.bodyLarge,
+              textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onClose) { Text("Close") }
+            PortalPrimaryButton(onClick = onClose) { Text("Close", fontWeight = FontWeight.Bold) }
           }
         }
         is ExamSessionState.Submitted -> {
@@ -995,39 +1383,56 @@ internal fun OnlineMcqExamDialog(
                 }
               }
 
-              Button(
-                onClick = onClose,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .bounceClick()
-                  .testTag("exam_done_button"),
-              ) {
-                Text("Done")
-              }
+              val examContext = LocalContext.current
+              AdaptiveActionPair(
+                spacing = 10.dp,
+                primary = { actionModifier ->
+                  PortalOutlinedActionButton(
+                    onClick = {
+                      PortalExportHelper.sharePracticeReportSummary(
+                        context = examContext,
+                        courseTitle = examSessionState.courseTitle,
+                        attemptNumber = examSessionState.practiceAttemptNumber,
+                        report = practiceReport,
+                      )
+                    },
+                    accentColor = tokens.primaryAccent,
+                    modifier = actionModifier.testTag("share_practice_report_button"),
+                  ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share Score")
+                  }
+                },
+                secondary = { actionModifier ->
+                  PortalPrimaryButton(
+                    onClick = onClose,
+                    accentColor = tokens.primaryButtonBg,
+                    modifier = actionModifier.testTag("exam_done_button"),
+                  ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                  }
+                },
+              )
             }
           } else {
             // Final Completion Exam & Reexamination: strictly submission confirmation only (no scores shown)
             Column(
               modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
               verticalArrangement = Arrangement.Center,
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Surface(
-                color = tokens.successBg,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.size(72.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Submitted",
-                    tint = tokens.successText,
-                    modifier = Modifier.size(42.dp),
-                  )
-                }
-              }
+              StylishIconBadge(
+                icon = Icons.Filled.CheckCircle,
+                contentDescription = "Submitted",
+                accentColor = tokens.successText,
+                style = IconBadgeStyle.RINGED_CIRCLE,
+                size = 76.dp,
+                iconSize = 40.dp,
+              )
               Spacer(Modifier.height(16.dp))
               Text(
                 text = if (examSessionState.timedOut) {
@@ -1037,6 +1442,7 @@ internal fun OnlineMcqExamDialog(
                 },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
               )
               Spacer(Modifier.height(8.dp))
               Text(
@@ -1046,22 +1452,24 @@ internal fun OnlineMcqExamDialog(
                   "Your ${examSessionState.testMode.label} for ${examSessionState.courseTitle} has been submitted and automatically validated."
                 },
                 style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
               )
               Spacer(Modifier.height(8.dp))
               Text(
                 text = "Final Exam and Reexamination scores are reviewed exclusively by Institute Staff and Super Admin.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
               )
               Spacer(Modifier.height(24.dp))
-              Button(
+              PortalPrimaryButton(
                 onClick = onClose,
+                accentColor = tokens.primaryButtonBg,
                 modifier = Modifier
                   .fillMaxWidth()
-                  .bounceClick()
                   .testTag("exam_done_button"),
               ) {
-                Text("Done")
+                Text("Done", fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -1167,7 +1575,7 @@ internal fun OnlineMcqExamDialog(
 
             // Quick question pills
             LazyRow(
-              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               itemsIndexed(examSessionState.questions) { idx, _ ->
@@ -1175,24 +1583,29 @@ internal fun OnlineMcqExamDialog(
                 val isAnswered = examSessionState.selectedAnswers.containsKey(idx)
                 Surface(
                   onClick = { onGoToQuestion(idx) },
-                  shape = RoundedCornerShape(8.dp),
+                  shape = RoundedCornerShape(10.dp),
                   color = when {
                     isCurrent -> MaterialTheme.colorScheme.primary
                     isAnswered -> tokens.successBg
                     else -> MaterialTheme.colorScheme.surfaceVariant
                   },
+                  modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
-                  Text(
-                    text = "${idx + 1}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                      isCurrent -> MaterialTheme.colorScheme.onPrimary
-                      isAnswered -> tokens.successText
-                      else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                  )
+                  Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = "${idx + 1}",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = when {
+                        isCurrent -> MaterialTheme.colorScheme.onPrimary
+                        isAnswered -> tokens.successText
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                      },
+                    )
+                  }
                 }
               }
             }
@@ -1260,52 +1673,57 @@ internal fun OnlineMcqExamDialog(
             HorizontalDivider()
 
             // Footer Navigation
-            Row(
+            Box(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+                .padding(if (dialogMetrics.isVeryCompactWidth) 10.dp else 14.dp),
             ) {
-              OutlinedButton(
-                onClick = { onGoToQuestion(examSessionState.currentIndex - 1) },
-                enabled = examSessionState.currentIndex > 0 && !examSessionState.isSubmitting,
-                modifier = Modifier.bounceClick(examSessionState.currentIndex > 0),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
-                Text("Previous")
-              }
-
-              if (examSessionState.currentIndex < totalCount - 1) {
-                Button(
-                  onClick = { onGoToQuestion(examSessionState.currentIndex + 1) },
-                  enabled = !examSessionState.isSubmitting,
-                  modifier = Modifier.bounceClick(!examSessionState.isSubmitting),
-                ) {
-                  Text("Next")
-                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
-              } else {
-                Button(
-                  onClick = {
-                    if (answeredCount < totalCount) {
-                      showUnansweredConfirm = true
-                    } else {
-                      onSubmitExam(false)
-                    }
-                  },
-                  enabled = !examSessionState.isSubmitting,
-                  modifier = Modifier
-                    .bounceClick(!examSessionState.isSubmitting)
-                    .testTag("submit_exam_button"),
-                ) {
-                  if (examSessionState.isSubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
+              AdaptiveActionPair(
+                spacing = 10.dp,
+                primary = { actionModifier ->
+                  PortalOutlinedActionButton(
+                    onClick = { onGoToQuestion(examSessionState.currentIndex - 1) },
+                    enabled = examSessionState.currentIndex > 0 && !examSessionState.isSubmitting,
+                    accentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = actionModifier,
+                  ) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+                    Text("Previous")
                   }
-                  Text("Submit Exam")
-                }
-              }
+                },
+                secondary = { actionModifier ->
+                  if (examSessionState.currentIndex < totalCount - 1) {
+                    PortalPrimaryButton(
+                      onClick = { onGoToQuestion(examSessionState.currentIndex + 1) },
+                      enabled = !examSessionState.isSubmitting,
+                      accentColor = tokens.primaryButtonBg,
+                      modifier = actionModifier,
+                    ) {
+                      Text("Next", fontWeight = FontWeight.Bold)
+                      Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
+                  } else {
+                    PortalPrimaryButton(
+                      onClick = {
+                        if (answeredCount < totalCount) {
+                          showUnansweredConfirm = true
+                        } else {
+                          onSubmitExam(false)
+                        }
+                      },
+                      enabled = !examSessionState.isSubmitting,
+                      accentColor = tokens.successButtonBg,
+                      modifier = actionModifier.testTag("submit_exam_button"),
+                    ) {
+                      if (examSessionState.isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                      }
+                      Text("Submit Exam", fontWeight = FontWeight.Bold)
+                    }
+                  }
+                },
+              )
             }
           }
         }
@@ -1342,7 +1760,7 @@ private fun FirstTimeProfileSetupDialog(
       )
     },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      ResponsiveDialogBody {
         Text(
           text = stringResource(R.string.profile_setup_subtitle),
           style = MaterialTheme.typography.bodySmall,
@@ -1428,172 +1846,246 @@ internal fun StudentCoursesTab(
   studentRecordState: UiState<StudentRecord?>,
   coursesState: UiState<List<Course>>,
   onCourseClick: (Course) -> Unit,
+  onNavigateToTab: (Int) -> Unit = {},
 ) {
+  val context = LocalContext.current
+  val tokens = LocalPortalGlassTokens.current
+  val userKey = profile.email.ifBlank { profile.uid }
   val studentData = (studentRecordState as? UiState.Success)?.data
   val enrolledList = (coursesState as? UiState.Success)?.data.orEmpty()
+  var selectedViewCategory by remember { mutableStateOf("all") }
   var selectedCategory by remember { mutableStateOf("All") }
+  var bookmarkedCourseIds by remember(userKey) {
+    mutableStateOf(StudyPreferences.loadBookmarkedCourses(context, userKey))
+  }
+  var focusSessionsCompleted by remember(userKey) {
+    mutableIntStateOf(StudyPreferences.loadFocusSessions(context, userKey))
+  }
+  var focusMinutesCompleted by remember(userKey) {
+    mutableIntStateOf(StudyPreferences.loadFocusMinutes(context, userKey))
+  }
+  var showFocusTimerDialog by remember { mutableStateOf(false) }
 
-  val categories = remember(enrolledList) {
-    listOf("All") + enrolledList.map { it.category.trim().ifBlank { "General" } }.distinct().sorted()
+  if (showFocusTimerDialog) {
+    StudyFocusTimerDialog(
+      completedSessions = focusSessionsCompleted,
+      completedMinutes = focusMinutesCompleted,
+      onSessionCompleted = { durationMinutes ->
+        val (sessions, mins) = StudyPreferences.recordCompletedFocusSession(context, userKey, durationMinutes)
+        focusSessionsCompleted = sessions
+        focusMinutesCompleted = mins
+      },
+      onDismiss = { showFocusTimerDialog = false },
+    )
+  }
+
+  val activeBookmarkCount = remember(enrolledList, bookmarkedCourseIds) {
+    enrolledList.count { it.id in bookmarkedCourseIds }
+  }
+
+  val viewCategoryTabs = remember(enrolledList.size) {
+    listOf(
+      PortalCategoryTabItem("all", "Overview", Icons.Filled.Dashboard, testTag = "student_view_cat_all"),
+      PortalCategoryTabItem("courses", "Courses", Icons.Filled.MenuBook, badgeCount = enrolledList.size, testTag = "student_view_cat_courses"),
+      PortalCategoryTabItem("focus", "Focus", Icons.Filled.SelfImprovement, testTag = "student_view_cat_focus"),
+    )
+  }
+
+  val categories = remember(enrolledList, activeBookmarkCount) {
+    buildList {
+      add("All")
+      if (activeBookmarkCount > 0) add("★ Saved")
+      addAll(enrolledList.map { it.category.trim().ifBlank { "General" } }.distinct().sorted())
+    }
   }
   LaunchedEffect(categories) {
     if (selectedCategory !in categories) selectedCategory = "All"
   }
 
-  val groupedCourses = remember(enrolledList, selectedCategory) {
+  val categoryCounts = remember(enrolledList) {
+    enrolledList.groupingBy { it.category.trim().ifBlank { "General" } }.eachCount()
+  }
+  val subjectCategoryTabs = remember(categories, enrolledList.size, activeBookmarkCount, categoryCounts) {
+    categories.map { cat ->
+      val count = when (cat) {
+        "All" -> enrolledList.size
+        "★ Saved" -> activeBookmarkCount
+        else -> categoryCounts[cat] ?: 0
+      }
+      val icon = when (cat) {
+        "All" -> Icons.Filled.Dashboard
+        "★ Saved" -> Icons.Filled.Bookmark
+        else -> Icons.Filled.MenuBook
+      }
+      PortalCategoryTabItem(key = cat, label = cat, icon = icon, badgeCount = count)
+    }
+  }
+
+  val groupedCourses = remember(enrolledList, selectedCategory, bookmarkedCourseIds) {
     enrolledList
       .filter { course ->
-        selectedCategory == "All" ||
-          course.category.trim().ifBlank { "General" }.equals(selectedCategory, ignoreCase = true)
+        when (selectedCategory) {
+          "All" -> true
+          "★ Saved" -> course.id in bookmarkedCourseIds
+          else -> course.category.trim().ifBlank { "General" }.equals(selectedCategory, ignoreCase = true)
+        }
       }
       .groupBy { it.category.trim().ifBlank { "General" } }
       .toSortedMap(String.CASE_INSENSITIVE_ORDER)
   }
 
-  val achievementTags = remember(studentData, enrolledList.size) {
-    buildList {
-      add("${enrolledList.size} Course(s) Enrolled")
-      if (studentData != null) {
-        if (!studentData.isLicenseExpired()) add("Active License (${studentData.daysRemaining()}d)")
-        if (studentData.practiceAttemptsUsed > 0) add("Practice Taken ${studentData.practiceAttemptsUsed}x")
-        if (studentData.finalAttemptsUsed > 0) add("Final Exam Completed")
-        if (studentData.reexamEnabled) add("Reexam Unlocked")
-      }
-      add("Daily Streak Learner")
-    }
-  }
-
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("student_courses_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    contentPadding = metrics.listContentPadding(hasFab = false),
+    verticalArrangement = Arrangement.spacedBy(if (metrics.isVeryCompactWidth) 6.dp else 14.dp),
   ) {
     item {
       WelcomeAchievementBanner(
         userName = studentData?.fullName ?: profile.displayName,
         roleLabel = "Student Learner",
-        achievementTags = achievementTags,
       )
-    }
-
-    when (studentRecordState) {
-      UiState.Loading -> {
-        item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
-        }
-      }
-      is UiState.Error -> {
-        item {
-          ErrorBannerCard(studentRecordState.message)
-        }
-      }
-      is UiState.Success -> {
-        val student = studentRecordState.data
-        if (student == null) {
-          item {
-            PendingEnrollmentCard(email = profile.email)
-          }
-        } else {
-          item {
-            StudentLicenseCard(student = student)
-          }
-        }
-      }
     }
 
     item {
-      Text(
-        text = "My Assigned Courses",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
+      PortalCategoryTabStrip(
+        tabs = viewCategoryTabs,
+        selectedKey = selectedViewCategory,
+        onSelect = { selectedViewCategory = it },
+        modifier = Modifier.testTag("student_view_category_tabs"),
       )
     }
 
-    if (categories.size > 2) {
+    if (selectedViewCategory == "all" || selectedViewCategory == "focus") {
       item {
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.testTag("student_course_category_chips"),
-        ) {
-          items(categories) { category ->
-            FilterChip(
-              selected = selectedCategory == category,
-              onClick = { selectedCategory = category },
-              label = { Text(category) },
-            )
+        StudentStudyHubCard(
+          studentRecord = studentData,
+          enrolledCount = enrolledList.size,
+          bookmarkedCount = activeBookmarkCount,
+          focusSessionsCompleted = focusSessionsCompleted,
+          focusMinutesCompleted = focusMinutesCompleted,
+          onOpenFocusTimer = { showFocusTimerDialog = true },
+        )
+      }
+
+      when (studentRecordState) {
+        UiState.Loading -> {
+          item {
+            DashboardMetricsSkeleton()
+          }
+        }
+        is UiState.Error -> {
+          item {
+            ErrorBannerCard(studentRecordState.message)
+          }
+        }
+        is UiState.Success -> {
+          val student = studentRecordState.data
+          if (student == null) {
+            item {
+              PendingEnrollmentCard(email = profile.email)
+            }
+          } else {
+            item {
+              StudentLicenseCard(student = student)
+            }
           }
         }
       }
     }
 
-    when (coursesState) {
-      UiState.Loading -> {
+    if (selectedViewCategory == "all" || selectedViewCategory == "courses") {
+      item {
+        Text(
+          text = "My Assigned Courses",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+      }
+
+      if (categories.size > 1) {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(24.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          PortalCategoryTabStrip(
+            tabs = subjectCategoryTabs,
+            selectedKey = selectedCategory,
+            onSelect = { selectedCategory = it },
+            modifier = Modifier.testTag("student_course_category_chips"),
+          )
         }
       }
-      is UiState.Error -> {
-        item { ErrorBannerCard(coursesState.message) }
-      }
-      is UiState.Success -> {
-        if (enrolledList.isEmpty()) {
+
+      when (coursesState) {
+        UiState.Loading -> {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                Image(
-                  painter = painterResource(id = R.drawable.img_empty_courses),
-                  contentDescription = "No assigned courses yet",
+            CourseListSkeleton(count = 3)
+          }
+        }
+        is UiState.Error -> {
+          item { ErrorBannerCard(coursesState.message) }
+        }
+        is UiState.Success -> {
+          if (enrolledList.isEmpty()) {
+            item {
+              TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp)
-                    .clip(RoundedCornerShape(16.dp)),
-                  contentScale = ContentScale.Crop,
-                )
-                Text(
-                  text = "No Courses Assigned Yet",
-                  style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                  text = "Your enrolled courses will appear here as soon as the institute administrator assigns them to your email.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                    .padding(20.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Image(
+                    painter = painterResource(id = R.drawable.img_empty_courses),
+                    contentDescription = "No assigned courses yet",
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(160.dp)
+                      .clip(RoundedCornerShape(16.dp)),
+                    contentScale = ContentScale.Crop,
+                  )
+                  Text(
+                    text = "No Courses Assigned Yet",
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  Text(
+                    text = "Your enrolled courses will appear here as soon as the institute administrator assigns them to your email.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
               }
             }
-          }
-        } else {
-          groupedCourses.forEach { (category, catCourses) ->
-            item(key = "student_cat_$category") {
-              CategorySectionHeader(category = category, count = catCourses.size)
-            }
-            items(catCourses, key = { it.id }) { course ->
-              CourseSummaryCard(
-                course = course,
-                onClick = { onCourseClick(course) },
-                modifier = Modifier.testTag("student_course_${course.id}"),
-              )
+          } else {
+            groupedCourses.forEach { (category, catCourses) ->
+              item(key = "student_cat_$category") {
+                CategorySectionHeader(category = category, count = catCourses.size)
+              }
+              items(catCourses, key = { it.id }) { course ->
+                val isBookmarked = course.id in bookmarkedCourseIds
+                CourseSummaryCard(
+                  course = course,
+                  onClick = { onCourseClick(course) },
+                  modifier = Modifier.testTag("student_course_${course.id}"),
+                  trailingContent = {
+                    IconButton(
+                      onClick = {
+                        bookmarkedCourseIds = StudyPreferences.toggleBookmarkedCourse(context, userKey, course.id)
+                      },
+                      modifier = Modifier.testTag("bookmark_course_${course.id}"),
+                    ) {
+                      Icon(
+                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark course",
+                        tint = if (isBookmarked) tokens.warningText else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  },
+                )
+              }
             }
           }
         }
@@ -1610,22 +2102,26 @@ private fun StudentCourseMaterialsContent(
   onOpenMaterial: (CourseMaterial) -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
+  var selectedFolderTab by remember(course.id) { mutableStateOf("ALL") }
+
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(16.dp),
+    modifier = Modifier
+      .fillMaxSize()
+      .imePadding(),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        elevated = true,
+      GradientHeroBannerCard(
         accentColor = tokens.primaryAccent,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
           Text(
             text = "${course.code} • ${course.category}",
             style = MaterialTheme.typography.labelSmall,
-            color = tokens.primaryAccent,
+            color = Color.White.copy(alpha = 0.88f),
             fontWeight = FontWeight.Bold,
           )
           Spacer(Modifier.height(4.dp))
@@ -1633,13 +2129,14 @@ private fun StudentCourseMaterialsContent(
             text = course.title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
+            color = Color.White,
           )
           if (course.description.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
               text = course.description,
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = Color.White.copy(alpha = 0.88f),
             )
           }
         }
@@ -1710,14 +2207,7 @@ private fun StudentCourseMaterialsContent(
     when (materialsState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          MaterialListSkeleton(count = 4)
         }
       }
       is UiState.Error -> {
@@ -1727,13 +2217,20 @@ private fun StudentCourseMaterialsContent(
         val materials = materialsState.data
         if (materials.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Row(
                 modifier = Modifier.padding(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                StylishIconBadge(
+                  icon = Icons.Filled.FolderOpen,
+                  contentDescription = null,
+                  accentColor = tokens.primaryAccent,
+                  style = IconBadgeStyle.OUTLINED_GEM,
+                  size = 40.dp,
+                  iconSize = 20.dp,
+                )
                 Text(
                   text = "No PDF notes or PPT slides have been uploaded to this course yet.",
                   style = MaterialTheme.typography.bodyMedium,
@@ -1745,7 +2242,27 @@ private fun StudentCourseMaterialsContent(
           val groupedFolders = materials.groupBy {
             it.folderPathLabel().ifBlank { "Course Root" }
           }
-          groupedFolders.forEach { (folderLabel, folderMaterials) ->
+          if (groupedFolders.size > 1) {
+            val folderTabs = listOf(
+              PortalCategoryTabItem("ALL", "All Folders", Icons.Filled.Folder, badgeCount = materials.size)
+            ) + groupedFolders.map { (folderLabel, list) ->
+              PortalCategoryTabItem(folderLabel, folderLabel, Icons.Filled.Folder, badgeCount = list.size)
+            }
+            item {
+              PortalCategoryTabStrip(
+                tabs = folderTabs,
+                selectedKey = if (selectedFolderTab in groupedFolders.keys) selectedFolderTab else "ALL",
+                onSelect = { selectedFolderTab = it },
+                modifier = Modifier.testTag("student_material_folder_tabs"),
+              )
+            }
+          }
+          val visibleFolders = if (selectedFolderTab == "ALL" || selectedFolderTab !in groupedFolders.keys) {
+            groupedFolders
+          } else {
+            groupedFolders.filterKeys { it == selectedFolderTab }
+          }
+          visibleFolders.forEach { (folderLabel, folderMaterials) ->
             item(key = "student_folder_$folderLabel") {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1783,40 +2300,60 @@ private fun StudentCourseMaterialsContent(
 @Composable
 private fun StudentLicenseCard(student: StudentRecord) {
   val tokens = LocalPortalGlassTokens.current
+  val metrics = currentPortalLayoutMetrics()
   val expired = student.isLicenseExpired()
   val accent = if (expired) tokens.dangerText else tokens.successText
 
-  GlassCard(
+  AccentRailCard(
     modifier = Modifier.fillMaxWidth(),
     accentColor = accent,
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(16.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
+        .padding(
+          horizontal = metrics.cardPadding,
+          vertical = if (metrics.isVeryCompactWidth) 6.dp else 14.dp,
+        ),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Icon(
-        imageVector = if (expired) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
-        contentDescription = null,
-        tint = accent,
-        modifier = Modifier.size(30.dp),
-      )
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = if (expired) "License Expired" else "Portal License Active",
-          style = MaterialTheme.typography.titleSmall,
-          color = accent,
-          fontWeight = FontWeight.Bold,
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        StylishIconBadge(
+          icon = if (expired) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+          contentDescription = null,
+          accentColor = accent,
+          style = IconBadgeStyle.RINGED_CIRCLE,
+          size = if (metrics.isVeryCompactWidth) 36.dp else 42.dp,
+          iconSize = 20.dp,
         )
-        Text(
-          text = "Expires: ${PortalFormatters.formatDate(student.licenseExpiryMillis)}",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = if (expired) "License Expired" else "Portal License Active",
+            style = MaterialTheme.typography.titleSmall,
+            color = accent,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = "Expires: ${PortalFormatters.formatDate(student.licenseExpiryMillis)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (!metrics.isLargeFontScale) {
+          LicenseStatusBadge(student = student)
+        }
       }
-      LicenseStatusBadge(student = student)
+      if (metrics.isLargeFontScale) {
+        LicenseStatusBadge(student = student)
+      }
     }
   }
 }
@@ -1824,7 +2361,7 @@ private fun StudentLicenseCard(student: StudentRecord) {
 @Composable
 private fun PendingEnrollmentCard(email: String) {
   val tokens = LocalPortalGlassTokens.current
-  GlassCard(
+  TonalInsetCard(
     modifier = Modifier.fillMaxWidth(),
     accentColor = tokens.warningText,
   ) {
@@ -1853,22 +2390,50 @@ private fun StudentProfileTab(
   assignedCourseCount: Int,
   appUpdateRelease: AppUpdateRelease? = null,
   onInstallUpdate: (String) -> Unit = {},
+  onCheckUpdates: () -> Unit = {},
   onSignOut: () -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
   val hasUpdate = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+  var selectedProfileCategory by remember { mutableStateOf("all") }
 
+  val profileCategoryTabs = remember(hasUpdate) {
+    listOf(
+      PortalCategoryTabItem("all", "Overview", Icons.Filled.Dashboard, testTag = "profile_cat_all"),
+      PortalCategoryTabItem("academic", "Enrollment", Icons.Filled.Badge, testTag = "profile_cat_academic"),
+      PortalCategoryTabItem(
+        key = "updates",
+        label = "Updates & Help",
+        icon = Icons.Filled.SystemUpdate,
+        badgeCount = if (hasUpdate) 1 else null,
+        testTag = "profile_cat_updates",
+      ),
+    )
+  }
+
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(16.dp),
+    modifier = Modifier
+      .fillMaxSize()
+      .imePadding()
+      .testTag("student_profile_lazy_list"),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     item {
-      // Intentionally NO student profile photo — clean initials monogram only
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        elevated = true,
+      PortalCategoryTabStrip(
+        tabs = profileCategoryTabs,
+        selectedKey = selectedProfileCategory,
+        onSelect = { selectedProfileCategory = it },
+        modifier = Modifier.testTag("student_profile_category_tabs"),
+      )
+    }
+
+    item {
+      // Intentionally NO student profile photo — clean initials monogram on gradient hero
+      GradientHeroBannerCard(
         accentColor = tokens.primaryAccent,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Column(
           modifier = Modifier
@@ -1880,15 +2445,21 @@ private fun StudentProfileTab(
           InitialsMonogram(
             name = studentRecord?.fullName ?: profile.displayName,
             size = 72.dp,
+            containerColor = Color.White.copy(alpha = 0.22f),
+            contentColor = Color.White,
           )
           Text(
             text = studentRecord?.fullName ?: profile.displayName,
             style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
           )
           Text(
             text = profile.email,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.White.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center,
           )
           if (studentRecord != null) {
             LicenseStatusBadge(student = studentRecord)
@@ -1897,9 +2468,12 @@ private fun StudentProfileTab(
       }
     }
 
-    if (studentRecord != null) {
+    if (studentRecord != null && (selectedProfileCategory == "all" || selectedProfileCategory == "academic")) {
       item {
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
+        OutlinedEditorialCard(
+          modifier = Modifier.fillMaxWidth(),
+          accentColor = tokens.primaryAccent,
+        ) {
           Column(modifier = Modifier.padding(16.dp)) {
             ProfileDetailRow(
               icon = Icons.Filled.Badge,
@@ -1935,57 +2509,69 @@ private fun StudentProfileTab(
       }
     }
 
-    item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentColor = if (hasUpdate) tokens.successText else tokens.primaryAccent,
-      ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+    if (selectedProfileCategory == "all" || selectedProfileCategory == "updates") {
+      item {
+        OutlinedEditorialCard(
+          modifier = Modifier.fillMaxWidth(),
+          accentColor = if (hasUpdate) tokens.successText else tokens.primaryAccent,
         ) {
-          ProfileDetailRow(
-            icon = Icons.Filled.SystemUpdate,
-            label = "App Version",
-            value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-          )
-          if (hasUpdate && appUpdateRelease != null) {
-            Text(
-              text = "New version v${appUpdateRelease.versionName} launched by Admin: ${appUpdateRelease.releaseTitle}",
-              style = MaterialTheme.typography.bodySmall,
-              color = tokens.successText,
-              fontWeight = FontWeight.SemiBold,
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            ProfileDetailRow(
+              icon = Icons.Filled.SystemUpdate,
+              label = "App Version",
+              value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
             )
-            Button(
-              onClick = { onInstallUpdate(appUpdateRelease.downloadUrl) },
+            if (hasUpdate && appUpdateRelease != null) {
+              Text(
+                text = "New version v${appUpdateRelease.versionName} launched by Admin: ${appUpdateRelease.releaseTitle}",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.successText,
+                fontWeight = FontWeight.SemiBold,
+              )
+              PortalPrimaryButton(
+                onClick = { onInstallUpdate(appUpdateRelease.downloadUrl) },
+                accentColor = tokens.successButtonBg,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("student_profile_install_update_button"),
+              ) {
+                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Install v${appUpdateRelease.versionName}", fontWeight = FontWeight.Bold)
+              }
+            } else {
+              Text(
+                text = "You are running the latest version.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            PortalSoftActionButton(
+              onClick = onCheckUpdates,
+              accentColor = tokens.primaryAccent,
               modifier = Modifier
                 .fillMaxWidth()
-                .bounceClick()
-                .testTag("student_profile_install_update_button"),
+                .testTag("student_check_update_button"),
             ) {
-              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(8.dp))
-              Text("Install v${appUpdateRelease.versionName}")
+              Text("Check for Updates")
             }
-          } else {
-            Text(
-              text = "You are running the latest version.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
       }
     }
 
     item {
-      OutlinedButton(
+      PortalOutlinedActionButton(
         onClick = onSignOut,
-        modifier = Modifier
-          .fillMaxWidth()
-          .bounceClick(),
+        accentColor = tokens.dangerText,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
         Spacer(Modifier.width(8.dp))
@@ -2001,18 +2587,21 @@ private fun ProfileDetailRow(
   label: String,
   value: String,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   Row(
     modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Icon(
-      imageVector = icon,
+    StylishIconBadge(
+      icon = icon,
       contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(20.dp),
+      accentColor = tokens.primaryAccent,
+      style = IconBadgeStyle.OUTLINED_GEM,
+      size = 36.dp,
+      iconSize = 18.dp,
     )
-    Column {
+    Column(modifier = Modifier.weight(1f)) {
       Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,

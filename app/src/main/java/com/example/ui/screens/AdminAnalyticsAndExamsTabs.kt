@@ -17,31 +17,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,12 +97,58 @@ import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.model.TestResult
 import com.example.data.model.UiState
+import com.example.data.repository.GitHubReleaseFetchState
+import com.example.data.repository.GitHubReleaseInfo
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.SecondaryScrollableTabRow
+import com.example.ui.components.AccentRailCard
+import com.example.ui.components.ActivityLogSkeleton
+import com.example.ui.components.AdaptiveActionPair
+import com.example.ui.components.AppUpdateLinkNormalizer
+import com.example.ui.components.BentoMetricCard
+import com.example.ui.components.CategorizedOptionItem
+import com.example.ui.components.CategorizedOptionsSection
+import com.example.ui.components.DesignerSymbolButton
+import com.example.ui.components.GitHubReleasesIntegrationCard
+import com.example.ui.components.GitHubWorkflowSetupCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.IconBadgeStyle
 import com.example.ui.components.InitialsMonogram
+import com.example.ui.components.McqQuestionListSkeleton
+import com.example.ui.components.McqStudentPreviewDialog
+import com.example.ui.components.OutlinedEditorialCard
+import com.example.ui.components.PortalActionIconPill
+import com.example.ui.components.PortalCategoryTabItem
+import com.example.ui.components.PortalCategoryTabStrip
+import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFormatters
+import com.example.ui.components.PortalOutlinedActionButton
+import com.example.ui.components.PortalPrimaryButton
+import com.example.ui.components.PortalSoftActionButton
+import com.example.ui.components.RingBreakdownSlice
+import com.example.ui.components.RoleDirectoryBanner
+import com.example.ui.components.SegmentedRadialRingChart
+import com.example.ui.components.StaffListSkeleton
+import com.example.ui.components.StudentListSkeleton
+import com.example.ui.components.StylishIconBadge
+import com.example.ui.components.TonalInsetCard
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
+import com.example.ui.components.currentPortalLayoutMetrics
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalPortalGlassTokens
+import com.example.ui.theme.NunitoFontFamily
+import com.example.ui.theme.OutfitFontFamily
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +160,12 @@ fun AdminAnalyticsAndResultsTab(
   testResultsState: UiState<List<TestResult>>,
   activityLogsState: UiState<List<ActivityLog>> = UiState.Success(emptyList()),
   onGrantReexamForStudent: (StudentRecord) -> Unit,
+  onNavigateToTab: (Int) -> Unit = {},
+  onOpenCreateCourse: () -> Unit = {},
+  onOpenAddStudent: () -> Unit = {},
+  onOpenAddQuestion: () -> Unit = {},
+  onOpenBulkUploadMcqs: () -> Unit = {},
+  onOpenLaunchUpdate: () -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
   val now = System.currentTimeMillis()
@@ -110,11 +174,16 @@ fun AdminAnalyticsAndResultsTab(
   val totalMaterialsCount = courses.sumOf { it.materialCount }
 
   val results = (testResultsState as? UiState.Success)?.data.orEmpty()
+  val logs = (activityLogsState as? UiState.Success)?.data.orEmpty()
   val avgScore = if (results.isEmpty()) 0 else (results.sumOf { it.scorePercent } / results.size)
   val passedCount = results.count { it.passed }
   val passRate = if (results.isEmpty()) 0 else ((passedCount * 100) / results.size)
-  val practiceCount = results.count { it.parsedMode == TestMode.PRACTICE }
-  val finalCount = results.count { it.parsedMode == TestMode.FINAL || it.parsedMode == TestMode.REEXAM }
+  val totalActiveMinutes = results.sumOf { it.durationSeconds.coerceAtLeast(0L) } / 60L
+  val activeTimeLabel = when {
+    totalActiveMinutes >= 60L -> "${totalActiveMinutes / 60L}h ${totalActiveMinutes % 60L}m"
+    totalActiveMinutes > 0L -> "${totalActiveMinutes}m"
+    else -> "${logs.size} logs"
+  }
 
   val studentsById = remember(students) { students.associateBy { it.id } }
 
@@ -141,53 +210,77 @@ fun AdminAnalyticsAndResultsTab(
     }
   }
 
-  val courseBreakdown = remember(results) {
-    results.groupBy { it.courseCode.ifBlank { it.courseId } }.entries.map { (code, items) ->
-      val avg = if (items.isEmpty()) 0 else items.sumOf { it.scorePercent } / items.size
-      val passed = items.count { it.passed }
-      Triple(code, items.firstOrNull()?.courseTitle.orEmpty(), Triple(items.size, avg, passed))
-    }
-  }
-
+  val layoutMetrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_analytics_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
+    contentPadding = layoutMetrics.listContentPadding(hasFab = false),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // 1. Vibrant Role-Coded Greeting Hero (Playfair Display)
     item {
-      val achievementTags = remember(isSuperAdmin, students.size, results.size, passedCount) {
-        buildList {
-          add(if (isSuperAdmin) "Super Admin Leader" else "Faculty Mentor")
-          add("${students.size} Enrolled")
-          if (results.isNotEmpty()) add("${results.size} Exams Graded")
-          if (passedCount > 0) add("$passedCount Passed")
-          add("Free Plan • Zero API Key")
-        }
-      }
       WelcomeAchievementBanner(
         userName = actorName,
-        roleLabel = if (isSuperAdmin) "Super Admin" else "Staff",
-        achievementTags = achievementTags,
+        roleLabel = if (isSuperAdmin) "Super Admin" else "Staff Faculty",
       )
     }
 
+    // 2. Clean Dashboard Section Header + 1-Tap Analytics Studio Shortcut
     item {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
         Text(
-          text = if (isSuperAdmin) "Analytics & Exam Results Dashboard" else "Staff Analytics & Exam Results",
-          style = MaterialTheme.typography.titleLarge,
+          text = if (isSuperAdmin) "Dashboard" else "Staff Dashboard",
+          style = MaterialTheme.typography.titleLarge.copy(fontFamily = OutfitFontFamily),
           fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
         )
-        Text(
-          text = "Restricted to Super Admin & Staff. Track performance across Practice, Final & Reexamination, and grant reexams for low scores.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.width(8.dp))
+        Surface(
+          onClick = { onNavigateToTab(5) },
+          shape = RoundedCornerShape(50),
+          color = tokens.roseBg,
+          border = BorderStroke(1.dp, tokens.roseAccent.copy(alpha = 0.30f)),
+          modifier = Modifier.testTag("open_analytics_tab_button"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Analytics,
+              contentDescription = null,
+              tint = tokens.roseAccent,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Analytics",
+              style = MaterialTheme.typography.labelLarge.copy(fontFamily = OutfitFontFamily),
+              fontWeight = FontWeight.Bold,
+              color = tokens.roseAccent,
+              maxLines = 1,
+            )
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+              contentDescription = "Open Analytics & Charts",
+              tint = tokens.roseAccent,
+              modifier = Modifier.size(14.dp),
+            )
+          }
+        }
       }
     }
 
+    // 3. 4 Vibrant Multi-Color Bento KPI Cards (Violet, Emerald, Rose, Amber)
     item {
       Column(
         modifier = Modifier.fillMaxWidth(),
@@ -198,7 +291,7 @@ fun AdminAnalyticsAndResultsTab(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           AnalyticsStatCard(
-            title = "Total Students",
+            title = "Students",
             value = students.size.toString(),
             icon = Icons.Filled.School,
             accentColor = tokens.primaryAccent,
@@ -217,55 +310,83 @@ fun AdminAnalyticsAndResultsTab(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           AnalyticsStatCard(
-            title = "Expired / Inactive",
+            title = "Inactive",
             value = expiredOrInactiveCount.toString(),
             icon = Icons.Filled.WarningAmber,
-            accentColor = tokens.dangerText,
+            accentColor = tokens.roseAccent,
             modifier = Modifier.weight(1f),
           )
           AnalyticsStatCard(
-            title = "Attempts • Avg Score",
-            value = "${results.size} • ${avgScore}%",
+            title = "Avg Score",
+            value = "${avgScore}%",
             icon = Icons.Filled.Assessment,
-            accentColor = tokens.warningText,
+            accentColor = tokens.amberAccent,
             modifier = Modifier.weight(1f),
           )
         }
       }
     }
 
-    // Exam Results Overview Card (Practice vs Final & Pass Rate)
+    // 4. Compact Colorful Live Pulse Card -> Opens Full Analytics Studio (Tab 5)
     item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentColor = tokens.primaryAccent,
+      val pulseBg = if (tokens.isDark) {
+        lerp(MaterialTheme.colorScheme.surfaceContainer, tokens.tealAccent, 0.08f)
+      } else {
+        lerp(Color.White, tokens.tealAccent, 0.05f)
+      }
+      Surface(
+        onClick = { onNavigateToTab(5) },
+        shape = RoundedCornerShape(18.dp),
+        color = pulseBg,
+        border = BorderStroke(1.dp, tokens.tealAccent.copy(alpha = if (tokens.isDark) 0.32f else 0.22f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("dashboard_analytics_banner_card"),
       ) {
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
+            .padding(layoutMetrics.cardPadding),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
             ) {
-              Icon(Icons.Filled.Assessment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(tokens.tealBg),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Bolt,
+                  contentDescription = null,
+                  tint = tokens.tealAccent,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
               Text(
-                text = "Test Performance Summary",
-                style = MaterialTheme.typography.titleMedium,
+                text = "Live Activity & Charts",
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = OutfitFontFamily),
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
             Text(
-              text = "${totalMaterialsCount} files",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = "View All →",
+              style = MaterialTheme.typography.labelMedium.copy(fontFamily = OutfitFontFamily),
+              fontWeight = FontWeight.Bold,
+              color = tokens.tealAccent,
             )
           }
 
@@ -274,77 +395,71 @@ fun AdminAnalyticsAndResultsTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             DashboardMiniMetric(
+              label = "Active Time",
+              value = activeTimeLabel,
+              accentColor = tokens.cyanAccent,
+              containerColor = tokens.cyanBg,
+              modifier = Modifier.weight(1f),
+            )
+            DashboardMiniMetric(
               label = "Pass Rate",
               value = "$passRate%",
+              accentColor = tokens.successText,
+              containerColor = tokens.successBg,
               modifier = Modifier.weight(1f),
             )
             DashboardMiniMetric(
-              label = "Practice Tests",
-              value = practiceCount.toString(),
+              label = "Library",
+              value = "$totalMaterialsCount files",
+              accentColor = tokens.fuchsiaAccent,
+              containerColor = tokens.fuchsiaBg,
               modifier = Modifier.weight(1f),
             )
-            DashboardMiniMetric(
-              label = "Final Exams",
-              value = finalCount.toString(),
-              modifier = Modifier.weight(1f),
-            )
-          }
-
-          if (courseBreakdown.isNotEmpty()) {
-            Text(
-              text = "Course-wise Average Scores",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            courseBreakdown.forEach { (code, title, metrics) ->
-              val (attempts, avg, passed) = metrics
-              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                  Text(
-                    text = if (title.isBlank()) code else "$code • $title",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                  )
-                  Spacer(Modifier.width(8.dp))
-                  Text(
-                    text = "$avg% avg ($passed/$attempts passed)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                }
-                LinearProgressIndicator(
-                  progress = { (avg / 100f).coerceIn(0f, 1f) },
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp),
-                )
-              }
-            }
           }
         }
       }
     }
 
-    // Student Test Results Ledger Header + Filters
+    // 5. Recent Exam Results (Search + Filter Chips + Colorful Split-Rail Result Cards)
     item {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-          text = "Student Test Results (${filteredResults.size})",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "Recent Exam Results",
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = OutfitFontFamily),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+          )
+          Surface(
+            color = tokens.amberBg,
+            shape = RoundedCornerShape(50),
+          ) {
+            Text(
+              text = "${filteredResults.size}",
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+              fontWeight = FontWeight.Bold,
+              color = tokens.amberAccent,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+          }
+        }
         OutlinedTextField(
           value = resultSearch,
           onValueChange = { resultSearch = it },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-          label = { Text("Search results by student, roll no, or course") },
+          leadingIcon = {
+            Icon(
+              imageVector = Icons.Filled.Search,
+              contentDescription = null,
+              tint = tokens.tealAccent,
+            )
+          },
+          label = { Text("Search student, roll no, or course") },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier
             .fillMaxWidth()
             .testTag("results_search_input"),
@@ -357,7 +472,12 @@ fun AdminAnalyticsAndResultsTab(
             FilterChip(
               selected = modeFilter == idx,
               onClick = { modeFilter = idx },
-              label = { Text(label) },
+              label = {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelMedium.copy(fontFamily = NunitoFontFamily),
+                )
+              },
             )
           }
         }
@@ -367,14 +487,7 @@ fun AdminAnalyticsAndResultsTab(
     when (testResultsState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(20.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          StudentListSkeleton(count = 2)
         }
       }
       is UiState.Error -> {
@@ -383,10 +496,11 @@ fun AdminAnalyticsAndResultsTab(
       is UiState.Success -> {
         if (filteredResults.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
                 text = "No test submissions matching this filter.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
               )
             }
@@ -413,26 +527,33 @@ private fun DashboardMiniMetric(
   label: String,
   value: String,
   modifier: Modifier = Modifier,
+  accentColor: Color = MaterialTheme.colorScheme.primary,
+  containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
 ) {
   Surface(
     modifier = modifier,
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-    shape = MaterialTheme.shapes.small,
+    color = containerColor,
+    contentColor = accentColor,
+    shape = RoundedCornerShape(12.dp),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       Text(
         text = value,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+        fontWeight = FontWeight.ExtraBold,
+        color = accentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
       Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = OutfitFontFamily),
+        color = accentColor.copy(alpha = 0.85f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -445,6 +566,7 @@ private fun TestResultCard(
   matchedStudent: StudentRecord?,
   onGrantReexam: (() -> Unit)?,
 ) {
+  val context = LocalContext.current
   val tokens = LocalPortalGlassTokens.current
   val statusBg = if (result.passed) tokens.successBg else tokens.dangerBg
   val statusFg = if (result.passed) tokens.successText else tokens.dangerText
@@ -454,7 +576,8 @@ private fun TestResultCard(
   val reviews = remember(result.questionReviews) { result.parsedReviews() }
   var expandedBreakdown by remember(result.id) { mutableStateOf(false) }
 
-  GlassCard(
+  val metrics = currentPortalLayoutMetrics()
+  AccentRailCard(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("test_result_${result.id}"),
@@ -463,15 +586,24 @@ private fun TestResultCard(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(14.dp),
+        .padding(metrics.cardPadding),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
+      val scorePill: @Composable () -> Unit = {
+        Surface(color = statusBg, shape = RoundedCornerShape(50)) {
+          Text(
+            text = "${result.scorePercent}% • ${if (result.passed) "PASSED" else "LOW SCORE"}",
+            color = statusFg,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+      }
+      if (metrics.preferWrappedHeaders) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
             text = result.studentName,
             style = MaterialTheme.typography.titleSmall,
@@ -481,19 +613,33 @@ private fun TestResultCard(
             text = "${result.enrollmentNumber} • ${result.courseCode} (${result.courseTitle})",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
+          scorePill()
         }
-        Spacer(Modifier.width(8.dp))
-        Surface(color = statusBg, shape = RoundedCornerShape(50)) {
-          Text(
-            text = "${result.scorePercent}% • ${if (result.passed) "PASSED" else "LOW SCORE"}",
-            color = statusFg,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          )
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = result.studentName,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "${result.enrollmentNumber} • ${result.courseCode} (${result.courseTitle})",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          scorePill()
         }
       }
 
@@ -577,31 +723,53 @@ private fun TestResultCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      // Conduct Reexamination action for low-score attempts
-      if (!result.passed && matchedStudent != null && matchedStudent.active) {
-        if (matchedStudent.reexamEnabled) {
-          Surface(
-            color = tokens.successBg,
-            shape = RoundedCornerShape(8.dp),
-          ) {
-            Text(
-              text = "Reexamination Enabled for ${matchedStudent.fullName}",
-              color = tokens.successText,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      // Actions: Symbol-driven Share Report Card + Reexamination trigger
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        DesignerSymbolButton(
+          icon = Icons.Filled.Share,
+          contentDescription = "Share report card for ${result.studentName}",
+          onClick = { PortalExportHelper.shareTestResultReportCard(context, result) },
+          accentColor = tokens.primaryAccent,
+          modifier = Modifier.testTag("share_result_${result.id}"),
+        )
+
+        if (!result.passed && matchedStudent != null && matchedStudent.active) {
+          if (matchedStudent.reexamEnabled) {
+            Surface(
+              color = tokens.successBg,
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.CheckCircle,
+                  contentDescription = null,
+                  tint = tokens.successText,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = "Reexam Active",
+                  color = tokens.successText,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          } else if (onGrantReexam != null) {
+            DesignerSymbolButton(
+              icon = Icons.Filled.Replay,
+              contentDescription = "Conduct reexamination for ${result.studentName}",
+              onClick = onGrantReexam,
+              accentColor = tokens.dangerText,
+              filled = true,
+              modifier = Modifier.testTag("grant_reexam_result_${result.id}"),
             )
-          }
-        } else if (onGrantReexam != null) {
-          OutlinedButton(
-            onClick = onGrantReexam,
-            modifier = Modifier
-              .bounceClick()
-              .testTag("grant_reexam_result_${result.id}"),
-          ) {
-            Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Conduct Reexamination")
           }
         }
       }
@@ -690,84 +858,85 @@ private fun AnalyticsStatCard(
   accentColor: Color,
   modifier: Modifier = Modifier,
 ) {
-  GlassCard(
-    modifier = modifier,
+  BentoMetricCard(
+    title = title,
+    value = value,
+    icon = icon,
     accentColor = accentColor,
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = title,
-        tint = accentColor,
-        modifier = Modifier.size(22.dp),
-      )
-      Text(
-        text = value,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
-        color = accentColor,
-      )
-      Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
+    modifier = modifier,
+  )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityLogCard(log: ActivityLog) {
-  GlassCard(
+  val tokens = LocalPortalGlassTokens.current
+  val actionUpper = log.action.uppercase()
+  val logAccent = when {
+    actionUpper.contains("DELETE") || actionUpper.contains("DEACTIVATE") -> tokens.dangerText
+    actionUpper.contains("UPDATE") || actionUpper.contains("SYNC") -> tokens.successText
+    actionUpper.contains("TEST") || actionUpper.contains("MCQ") || actionUpper.contains("EXAM") -> tokens.warningText
+    else -> tokens.primaryAccent
+  }
+  TonalInsetCard(
     modifier = Modifier.fillMaxWidth(),
+    accentColor = logAccent,
   ) {
-    Column(
+    Row(
       modifier = Modifier
         .fillMaxWidth()
         .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.Top,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+      StylishIconBadge(
+        icon = Icons.Filled.History,
+        contentDescription = null,
+        accentColor = logAccent,
+        style = IconBadgeStyle.OUTLINED_GEM,
+        size = 36.dp,
+        iconSize = 18.dp,
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Surface(
-          color = MaterialTheme.colorScheme.secondaryContainer,
-          shape = RoundedCornerShape(6.dp),
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          Surface(
+            color = logAccent.copy(alpha = if (tokens.isDark) 0.22f else 0.12f),
+            shape = RoundedCornerShape(6.dp),
+          ) {
+            Text(
+              text = log.action,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = logAccent,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
           Text(
-            text = log.action.replace('_', ' '),
+            text = log.createdAt?.toDate()?.time?.let { PortalFormatters.formatDate(it) } ?: "Just now",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         Text(
-          text = log.createdAt?.toDate()?.time?.let { PortalFormatters.formatDate(it) } ?: "Just now",
-          style = MaterialTheme.typography.labelSmall,
+          text = log.details,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+        )
+        Text(
+          text = "${log.actorName} (${log.actorRole}) • ${log.actorEmail}",
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
         )
       }
-      Text(
-        text = log.details,
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.Medium,
-      )
-      Text(
-        text = "${log.actorName} (${log.actorRole}) • ${log.actorEmail}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
     }
   }
 }
@@ -802,53 +971,53 @@ fun AdminActivityLogsTab(
     }
   }
 
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_activity_logs_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.weight(1f),
           verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.History,
-              contentDescription = null,
-              tint = tokens.primaryAccent,
-            )
-            Text(
-              text = "Main Activity Log Records",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-          Surface(
-            color = tokens.primaryAccentBg,
-            shape = RoundedCornerShape(50),
-          ) {
-            Text(
-              text = "${filteredLogs.size} logs",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = tokens.primaryAccent,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-          }
+          StylishIconBadge(
+            icon = Icons.Filled.History,
+            contentDescription = null,
+            accentColor = tokens.primaryAccent,
+            size = 36.dp,
+            iconSize = 18.dp,
+          )
+          Text(
+            text = "Activity Logs",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
-        Text(
-          text = "Complete audit trail of portal actions, MCQ uploads, exam submissions, student updates, and app launches.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Surface(
+          color = tokens.primaryAccentBg,
+          shape = RoundedCornerShape(8.dp),
+        ) {
+          Text(
+            text = "${filteredLogs.size}",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = tokens.primaryAccent,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
       }
     }
 
@@ -883,14 +1052,7 @@ fun AdminActivityLogsTab(
     when (activityLogsState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(24.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          ActivityLogSkeleton(count = 4)
         }
       }
       is UiState.Error -> {
@@ -899,7 +1061,7 @@ fun AdminActivityLogsTab(
       is UiState.Success -> {
         if (filteredLogs.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
                 text = if (allLogs.isEmpty()) {
                   "No activity recorded yet."
@@ -938,47 +1100,43 @@ fun AdminLogsAndSyncHubTab(
   onLaunchAppUpdateClick: () -> Unit = {},
   onToggleAppUpdateActive: (Boolean) -> Unit = {},
   onInstallAppUpdate: (String) -> Unit = {},
+  onCheckAppUpdates: () -> Unit = {},
+  onPreviewUpdateAlert: () -> Unit = {},
+  githubRepoSlug: String = "",
+  githubReleaseState: GitHubReleaseFetchState = GitHubReleaseFetchState.Idle,
+  onSyncGitHubRepo: (String) -> Unit = {},
+  onBroadcastGitHubRelease: (GitHubReleaseInfo) -> Unit = {},
+  onInstallGitHubRelease: (GitHubReleaseInfo) -> Unit = {},
+  onWorkflowCommandCopied: (String) -> Unit = {},
   initialSubTab: Int = 0,
 ) {
-  var selectedSubTab by remember { mutableIntStateOf(initialSubTab) }
+  var selectedSubTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 2)) }
   val tokens = LocalPortalGlassTokens.current
 
+  val metrics = currentPortalLayoutMetrics()
+  val hubTabs = remember {
+    listOf(
+      PortalCategoryTabItem("0", "Logs", Icons.Filled.History, testTag = "admin_subtab_activity_logs"),
+      PortalCategoryTabItem("1", "Sheets", Icons.Filled.TableChart, testTag = "admin_subtab_sheet_updates"),
+      PortalCategoryTabItem("2", "Updates", Icons.Filled.SystemUpdate, testTag = "admin_subtab_app_updates"),
+    )
+  }
   Column(modifier = Modifier.fillMaxSize()) {
-    Surface(
-      color = tokens.glassSurfaceElevated,
-      contentColor = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.fillMaxWidth(),
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = metrics.horizontalPadding, vertical = 8.dp),
     ) {
-      SecondaryTabRow(
-        selectedTabIndex = selectedSubTab,
-        containerColor = Color.Transparent,
-        contentColor = tokens.primaryAccent,
-      ) {
-        Tab(
-          selected = selectedSubTab == 0,
-          onClick = { selectedSubTab = 0 },
-          selectedContentColor = tokens.primaryAccent,
-          unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-          text = { Text("Activity Logs", fontWeight = FontWeight.SemiBold) },
-          icon = { Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
-          modifier = Modifier.testTag("admin_subtab_activity_logs"),
-        )
-        Tab(
-          selected = selectedSubTab == 1,
-          onClick = { selectedSubTab = 1 },
-          selectedContentColor = tokens.primaryAccent,
-          unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-          text = { Text("Sheet & Updates", fontWeight = FontWeight.SemiBold) },
-          icon = { Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp)) },
-          modifier = Modifier.testTag("admin_subtab_sheet_updates"),
-        )
-      }
+      PortalCategoryTabStrip(
+        tabs = hubTabs,
+        selectedKey = selectedSubTab.toString(),
+        onSelect = { selectedSubTab = it.toIntOrNull() ?: 0 },
+      )
     }
 
-    if (selectedSubTab == 0) {
-      AdminActivityLogsTab(activityLogsState = activityLogsState)
-    } else {
-      AdminGoogleSheetTab(
+    when (selectedSubTab) {
+      0 -> AdminActivityLogsTab(activityLogsState = activityLogsState)
+      1 -> AdminGoogleSheetTab(
         isSuperAdmin = isSuperAdmin,
         syncedSheetUrl = syncedSheetUrl,
         syncedSheetAtMillis = syncedSheetAtMillis,
@@ -991,6 +1149,34 @@ fun AdminLogsAndSyncHubTab(
         onLaunchAppUpdateClick = onLaunchAppUpdateClick,
         onToggleAppUpdateActive = onToggleAppUpdateActive,
         onInstallAppUpdate = onInstallAppUpdate,
+        onCheckAppUpdates = onCheckAppUpdates,
+        onPreviewUpdateAlert = onPreviewUpdateAlert,
+        showUpdateSection = false,
+        showSheetSection = true,
+      )
+      else -> AdminGoogleSheetTab(
+        isSuperAdmin = isSuperAdmin,
+        syncedSheetUrl = syncedSheetUrl,
+        syncedSheetAtMillis = syncedSheetAtMillis,
+        onSyncGoogleSheet = onSyncGoogleSheet,
+        onExportCsvSheet = onExportCsvSheet,
+        onOpenGoogleSheet = onOpenGoogleSheet,
+        appUpdateRelease = appUpdateRelease,
+        currentVersionCode = currentVersionCode,
+        currentVersionName = currentVersionName,
+        onLaunchAppUpdateClick = onLaunchAppUpdateClick,
+        onToggleAppUpdateActive = onToggleAppUpdateActive,
+        onInstallAppUpdate = onInstallAppUpdate,
+        onCheckAppUpdates = onCheckAppUpdates,
+        onPreviewUpdateAlert = onPreviewUpdateAlert,
+        githubRepoSlug = githubRepoSlug,
+        githubReleaseState = githubReleaseState,
+        onSyncGitHubRepo = onSyncGitHubRepo,
+        onBroadcastGitHubRelease = onBroadcastGitHubRelease,
+        onInstallGitHubRelease = onInstallGitHubRelease,
+        onWorkflowCommandCopied = onWorkflowCommandCopied,
+        showUpdateSection = true,
+        showSheetSection = false,
       )
     }
   }
@@ -1011,46 +1197,120 @@ fun AdminExamsAndStaffTab(
   onSelectFinalQuestionsClick: () -> Unit = {},
   onToggleQuestionFinal: (TestQuestion, Boolean) -> Unit = { _, _ -> },
   onBulkUploadQuestionsClick: () -> Unit = {},
+  onEditQuestion: (TestQuestion) -> Unit = {},
+  onDuplicateQuestion: (TestQuestion) -> Unit = {},
+  onExportMcqBank: (List<TestQuestion>, String) -> Unit = { _, _ -> },
 ) {
   val tokens = LocalPortalGlassTokens.current
+  var selectedSectionCategory by remember { mutableStateOf("all") }
   var selectedCourseFilter by remember { mutableStateOf("ALL") }
   var selectedModeFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Practice, 2=Final, 3=Reexam
   var questionSearch by remember { mutableStateOf("") }
+  var previewingQuestion by remember { mutableStateOf<Pair<Int, TestQuestion>?>(null) }
 
+  val allQuestions = (testQuestionsState as? UiState.Success)?.data.orEmpty()
+  val staffCount = (staffState as? UiState.Success)?.data?.size ?: 0
+  val liveTotalQuestions = allQuestions.size
+  val livePracticeQuestions = allQuestions.count { it.isIncludedInPractice() }
+  val liveFinalQuestions = allQuestions.count { it.isIncludedInFinal() }
+  val liveCountsByCourse = remember(allQuestions) {
+    allQuestions.groupBy { it.courseId }.mapValues { (_, list) ->
+      Triple(list.size, list.count { it.isIncludedInPractice() }, list.count { it.isIncludedInFinal() })
+    }
+  }
+
+  val sectionCategoryTabs = remember(isSuperAdmin, liveTotalQuestions, staffCount) {
+    if (isSuperAdmin) {
+      listOf(
+        PortalCategoryTabItem("all", "All", Icons.Filled.Dashboard, testTag = "exams_cat_all"),
+        PortalCategoryTabItem("mcqs", "MCQs", Icons.Filled.Quiz, badgeCount = liveTotalQuestions, testTag = "exams_cat_mcqs"),
+        PortalCategoryTabItem("staff", "Staff", Icons.Filled.Badge, badgeCount = staffCount, testTag = "exams_cat_staff"),
+      )
+    } else {
+      emptyList()
+    }
+  }
+
+  val searchLower = questionSearch.trim().lowercase()
+  val filteredQuestions = remember(allQuestions, selectedCourseFilter, selectedModeFilter, searchLower) {
+    allQuestions.filter { q ->
+      val courseMatch = selectedCourseFilter == "ALL" || q.courseId == selectedCourseFilter
+      val modeMatch = when (selectedModeFilter) {
+        1 -> q.isIncludedInPractice()
+        2 -> q.isIncludedInFinal()
+        3 -> q.parsedMode == TestMode.REEXAM
+        else -> true
+      }
+      val textMatch = searchLower.isBlank() ||
+        q.questionText.lowercase().contains(searchLower) ||
+        q.courseCode.lowercase().contains(searchLower)
+      courseMatch && modeMatch && textMatch
+    }
+  }
+
+  previewingQuestion?.let { (qNum, q) ->
+    McqStudentPreviewDialog(
+      questionNumber = qNum,
+      question = q,
+      onDismiss = { previewingQuestion = null },
+    )
+  }
+
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_exams_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = metrics.listContentPadding(hasFab = courses.isNotEmpty()),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    if (isSuperAdmin) {
+    if (sectionCategoryTabs.isNotEmpty()) {
+      item {
+        PortalCategoryTabStrip(
+          tabs = sectionCategoryTabs,
+          selectedKey = selectedSectionCategory,
+          onSelect = { selectedSectionCategory = it },
+          modifier = Modifier.testTag("admin_exams_category_tabs"),
+        )
+      }
+    }
+
+    if (isSuperAdmin && (selectedSectionCategory == "all" || selectedSectionCategory == "staff")) {
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(Icons.Filled.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            StylishIconBadge(
+              icon = Icons.Filled.Badge,
+              contentDescription = null,
+              accentColor = tokens.primaryAccent,
+              style = IconBadgeStyle.GRADIENT_SQUIRCLE,
+              size = 36.dp,
+              iconSize = 19.dp,
+            )
             Text(
               text = "Institute Staff",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
             )
           }
-          Button(
+          PortalPrimaryButton(
             onClick = onAddStaffClick,
-            modifier = Modifier
-              .bounceClick()
-              .testTag("add_staff_button"),
+            modifier = Modifier.testTag("add_staff_button"),
           ) {
             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Add Staff")
+            Text("Add Staff", fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -1058,14 +1318,7 @@ fun AdminExamsAndStaffTab(
       when (staffState) {
         UiState.Loading -> {
           item {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              CircularProgressIndicator()
-            }
+            StaffListSkeleton(count = 2)
           }
         }
         is UiState.Error -> {
@@ -1075,7 +1328,7 @@ fun AdminExamsAndStaffTab(
           val staffList = staffState.data
           if (staffList.isEmpty()) {
             item {
-              GlassCard(modifier = Modifier.fillMaxWidth()) {
+              TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                   text = "No staff accounts created yet. Tap 'Add Staff' to authorize faculty members via their Google email.",
                   style = MaterialTheme.typography.bodySmall,
@@ -1085,42 +1338,52 @@ fun AdminExamsAndStaffTab(
             }
           } else {
             items(staffList, key = { "staff_${it.id}" }) { member ->
-              GlassCard(
+              OutlinedEditorialCard(
                 modifier = Modifier.fillMaxWidth(),
                 accentColor = if (member.active) tokens.successText else tokens.dangerText,
               ) {
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(metrics.cardPadding),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   InitialsMonogram(name = member.fullName, size = 44.dp)
                   Spacer(Modifier.width(12.dp))
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                      text = member.fullName,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                       text = "${member.designation} • ${member.department}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                       text = member.email,
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
                   Switch(
                     checked = member.active,
                     onCheckedChange = { onToggleStaffActive(member, it) },
                   )
-                  IconButton(onClick = { onDeleteStaff(member) }) {
-                    Icon(
-                      imageVector = Icons.Filled.DeleteOutline,
-                      contentDescription = "Remove staff ${member.fullName}",
-                      tint = MaterialTheme.colorScheme.error,
-                    )
-                  }
+                  Spacer(Modifier.width(4.dp))
+                  PortalActionIconPill(
+                    icon = Icons.Filled.DeleteOutline,
+                    contentDescription = "Remove staff ${member.fullName}",
+                    onClick = { onDeleteStaff(member) },
+                    tint = MaterialTheme.colorScheme.error,
+                  )
                 }
               }
             }
@@ -1131,24 +1394,45 @@ fun AdminExamsAndStaffTab(
       item { Spacer(Modifier.height(6.dp)) }
     }
 
+    if (selectedSectionCategory == "all" || selectedSectionCategory == "mcqs") {
+
     // MCQ Question Bank Section (Available to both Super Admin & Staff)
     item {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
+        FlowRow(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(Icons.Filled.Quiz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            StylishIconBadge(
+              icon = Icons.Filled.Quiz,
+              contentDescription = null,
+              accentColor = tokens.primaryAccent,
+              size = 36.dp,
+              iconSize = 19.dp,
+            )
             Text(
-              text = "MCQ Exam Question Bank",
+              text = "MCQ Question Bank",
               style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+          }
+          Surface(
+            color = tokens.primaryAccentBg,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.testTag("mcq_bank_count_summary"),
+          ) {
+            Text(
+              text = "$liveTotalQuestions Qs • P:$livePracticeQuestions / F:$liveFinalQuestions",
+              style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
+              color = tokens.primaryAccent,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
           }
         }
@@ -1168,41 +1452,46 @@ fun AdminExamsAndStaffTab(
           }
         }
         FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Button(
+          DesignerSymbolButton(
+            icon = Icons.Filled.Add,
+            contentDescription = "Add manual MCQ question",
             onClick = onAddQuestionClick,
             enabled = courses.isNotEmpty(),
-            modifier = Modifier
-              .bounceClick(courses.isNotEmpty())
-              .testTag("add_question_button"),
-          ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Add Manual MCQ")
-          }
-          FilledTonalButton(
+            accentColor = tokens.primaryAccent,
+            filled = true,
+            modifier = Modifier.testTag("add_question_button"),
+          )
+          DesignerSymbolButton(
+            icon = Icons.Filled.UploadFile,
+            contentDescription = "Bulk upload MCQ questions",
             onClick = onBulkUploadQuestionsClick,
             enabled = courses.isNotEmpty(),
-            modifier = Modifier
-              .bounceClick(courses.isNotEmpty())
-              .testTag("bulk_upload_questions_button"),
-          ) {
-            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Bulk Upload MCQs")
-          }
-          OutlinedButton(
+            accentColor = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.testTag("bulk_upload_questions_button"),
+          )
+          DesignerSymbolButton(
+            icon = Icons.Filled.Checklist,
+            contentDescription = "Select Final exam questions",
             onClick = onSelectFinalQuestionsClick,
             enabled = courses.isNotEmpty(),
-            modifier = Modifier
-              .bounceClick(courses.isNotEmpty())
-              .testTag("select_final_questions_button"),
-          ) {
-            Icon(Icons.Filled.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Select Final Questions")
+            accentColor = tokens.successText,
+            modifier = Modifier.testTag("select_final_questions_button"),
+          )
+          if (filteredQuestions.isNotEmpty()) {
+            DesignerSymbolButton(
+              icon = Icons.Filled.CloudDownload,
+              contentDescription = "Export ${filteredQuestions.size} MCQs to CSV",
+              onClick = {
+                val courseLabel = courses.firstOrNull { it.id == selectedCourseFilter }?.code ?: "All_Courses"
+                onExportMcqBank(filteredQuestions, courseLabel)
+              },
+              accentColor = tokens.primaryAccent,
+              badgeText = "${filteredQuestions.size}",
+              modifier = Modifier.testTag("export_mcq_bank_button"),
+            )
           }
         }
       }
@@ -1240,13 +1529,17 @@ fun AdminExamsAndStaffTab(
             FilterChip(
               selected = selectedCourseFilter == "ALL",
               onClick = { selectedCourseFilter = "ALL" },
-              label = { Text("All Courses") },
+              label = { Text("All Courses ($liveTotalQuestions Qs)") },
             )
             courses.forEach { course ->
+              val live = liveCountsByCourse[course.id]
+              val pCount = live?.second?.toLong() ?: course.practiceQuestionCount
+              val fCount = live?.third?.toLong() ?: course.finalQuestionCount
+              val tCount = live?.first ?: maxOf(pCount, fCount).toInt()
               FilterChip(
                 selected = selectedCourseFilter == course.id,
                 onClick = { selectedCourseFilter = course.id },
-                label = { Text("${course.code} (P:${course.practiceQuestionCount} / F:${course.finalQuestionCount})") },
+                label = { Text("${course.code} • $tCount Qs (P:$pCount / F:$fCount)") },
               )
             }
           }
@@ -1254,59 +1547,53 @@ fun AdminExamsAndStaffTab(
       }
     }
 
-    when (testQuestionsState) {
-      UiState.Loading -> {
-        item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(24.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
-        }
-      }
-      is UiState.Error -> {
-        item { ErrorBannerCard(testQuestionsState.message) }
-      }
-      is UiState.Success -> {
-        val searchLower = questionSearch.trim().lowercase()
-        val filteredQuestions = testQuestionsState.data.filter { q ->
-          val courseMatch = selectedCourseFilter == "ALL" || q.courseId == selectedCourseFilter
-          val modeMatch = when (selectedModeFilter) {
-            1 -> q.isIncludedInPractice()
-            2 -> q.isIncludedInFinal()
-            3 -> q.parsedMode == TestMode.REEXAM
-            else -> true
-          }
-          val textMatch = searchLower.isBlank() ||
-            q.questionText.lowercase().contains(searchLower) ||
-            q.courseCode.lowercase().contains(searchLower)
-          courseMatch && modeMatch && textMatch
-        }
-
-        if (filteredQuestions.isEmpty()) {
+      when (testQuestionsState) {
+        UiState.Loading -> {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            McqQuestionListSkeleton(count = 3)
+          }
+        }
+        is UiState.Error -> {
+          item { ErrorBannerCard(testQuestionsState.message) }
+        }
+        is UiState.Success -> {
+          if (filteredQuestions.isEmpty()) {
+            item {
+              TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                  text = if (courses.isEmpty()) {
+                    "Create a course first before adding Practice or Final MCQ questions."
+                  } else {
+                    "No MCQ questions matching this filter. Tap '+ Add Manual MCQ' or 'Bulk Upload MCQs' to build Practice, Final & Reexam exams."
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(16.dp),
+                )
+              }
+            }
+          } else {
+            item {
               Text(
-                text = if (courses.isEmpty()) {
-                  "Create a course first before adding Practice or Final MCQ questions."
-                } else {
-                  "No MCQ questions matching this filter. Tap '+ Add Question' to build Practice, Final & Reexam exams."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(16.dp),
+                text = "Showing ${filteredQuestions.size} of $liveTotalQuestions Question(s)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("filtered_question_count_label"),
               )
             }
-          }
-        } else {
-          items(filteredQuestions, key = { "q_${it.id}" }) { q ->
-            TestQuestionAdminCard(
-              question = q,
-              onToggleFinal = { checked -> onToggleQuestionFinal(q, checked) },
-              onDelete = { onDeleteQuestion(q) },
-            )
+            itemsIndexed(filteredQuestions, key = { _, q -> "q_${q.id}" }) { index, q ->
+              val questionNum = index + 1
+              TestQuestionAdminCard(
+                questionNumber = questionNum,
+                question = q,
+                onToggleFinal = { checked -> onToggleQuestionFinal(q, checked) },
+                onPreview = { previewingQuestion = questionNum to q },
+                onEdit = { onEditQuestion(q) },
+                onDuplicate = { onDuplicateQuestion(q) },
+                onDelete = { onDeleteQuestion(q) },
+              )
+            }
           }
         }
       }
@@ -1317,8 +1604,12 @@ fun AdminExamsAndStaffTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TestQuestionAdminCard(
+  questionNumber: Int,
   question: TestQuestion,
   onToggleFinal: (Boolean) -> Unit,
+  onPreview: () -> Unit,
+  onEdit: () -> Unit,
+  onDuplicate: () -> Unit,
   onDelete: () -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
@@ -1326,7 +1617,8 @@ private fun TestQuestionAdminCard(
   val inFinal = question.isIncludedInFinal()
   val optionLabels = listOf("A", "B", "C", "D")
 
-  GlassCard(
+  val metrics = currentPortalLayoutMetrics()
+  OutlinedEditorialCard(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("question_card_${question.id}"),
@@ -1335,88 +1627,90 @@ private fun TestQuestionAdminCard(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+        .padding(metrics.cardPadding),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Row(
+      // Full-width badge strip so badges never crush against action icons on 320dp/large font
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        FlowRow(
-          modifier = Modifier.weight(1f),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Prominent Question Number Badge (Q1, Q2, Q3...)
+        Surface(
+          color = tokens.primaryButtonBg,
+          contentColor = Color.White,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.testTag("question_number_badge_$questionNumber"),
         ) {
-          if (inPractice) {
-            Surface(color = tokens.warningBg, shape = RoundedCornerShape(6.dp)) {
-              Text(
-                text = "Practice",
-                color = tokens.warningText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
-            }
-          }
-          if (inFinal) {
-            Surface(color = tokens.primaryAccentBg, shape = RoundedCornerShape(6.dp)) {
-              Text(
-                text = "Final Exam",
-                color = tokens.primaryAccent,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
-            }
-          }
-          if (question.parsedMode == TestMode.REEXAM) {
-            Surface(color = tokens.dangerBg, shape = RoundedCornerShape(6.dp)) {
-              Text(
-                text = "Reexam",
-                color = tokens.dangerText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
-            }
-          }
-          Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            shape = RoundedCornerShape(6.dp),
-          ) {
+          Text(
+            text = "Q$questionNumber",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+        if (inPractice) {
+          Surface(color = tokens.warningBg, shape = RoundedCornerShape(6.dp)) {
             Text(
-              text = question.courseCode,
+              text = "Practice",
+              color = tokens.warningText,
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
           }
         }
-        IconButton(
-          onClick = onDelete,
-          modifier = Modifier.testTag("delete_question_${question.id}"),
+        if (inFinal) {
+          Surface(color = tokens.primaryAccentBg, shape = RoundedCornerShape(6.dp)) {
+            Text(
+              text = "Final Exam",
+              color = tokens.primaryAccent,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+          }
+        }
+        if (question.parsedMode == TestMode.REEXAM) {
+          Surface(color = tokens.dangerBg, shape = RoundedCornerShape(6.dp)) {
+            Text(
+              text = "Reexam",
+              color = tokens.dangerText,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+          }
+        }
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          shape = RoundedCornerShape(6.dp),
         ) {
-          Icon(
-            imageVector = Icons.Filled.DeleteOutline,
-            contentDescription = "Delete question",
-            tint = MaterialTheme.colorScheme.error,
+          Text(
+            text = question.courseCode,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
           )
         }
       }
 
       Text(
-        text = question.questionText,
+        text = "Q$questionNumber. ${question.questionText}",
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
       )
 
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         question.options.forEachIndexed { idx, opt ->
           val isCorrect = idx == question.correctOptionIndex
           Surface(
-            color = if (isCorrect) tokens.successBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            shape = RoundedCornerShape(8.dp),
+            color = if (isCorrect) tokens.successBg else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (isCorrect) tokens.successText else MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Text(
@@ -1424,23 +1718,51 @@ private fun TestQuestionAdminCard(
               style = MaterialTheme.typography.bodySmall,
               fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal,
               color = if (isCorrect) tokens.successText else MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             )
           }
         }
       }
 
-      Row(
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(
-          text = "Added by ${question.createdByName}",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.weight(1f),
-        )
+        // Stylish icon action pills (48dp touch targets, never cramped)
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          PortalActionIconPill(
+            icon = Icons.Filled.Visibility,
+            contentDescription = "Preview question Q$questionNumber",
+            onClick = onPreview,
+            tint = tokens.primaryAccent,
+            modifier = Modifier.testTag("preview_question_${question.id}"),
+          )
+          PortalActionIconPill(
+            icon = Icons.Filled.Edit,
+            contentDescription = "Edit question Q$questionNumber",
+            onClick = onEdit,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("edit_question_${question.id}"),
+          )
+          PortalActionIconPill(
+            icon = Icons.Filled.ContentCopy,
+            contentDescription = "Duplicate question Q$questionNumber",
+            onClick = onDuplicate,
+            tint = tokens.warningText,
+            modifier = Modifier.testTag("duplicate_question_${question.id}"),
+          )
+          PortalActionIconPill(
+            icon = Icons.Filled.DeleteOutline,
+            contentDescription = "Delete question Q$questionNumber",
+            onClick = onDelete,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("delete_question_${question.id}"),
+          )
+        }
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1458,6 +1780,11 @@ private fun TestQuestionAdminCard(
           )
         }
       }
+      Text(
+        text = "Added by ${question.createdByName}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }
@@ -1476,39 +1803,45 @@ fun AdminGoogleSheetTab(
   onLaunchAppUpdateClick: () -> Unit = {},
   onToggleAppUpdateActive: (Boolean) -> Unit = {},
   onInstallAppUpdate: (String) -> Unit = {},
+  onCheckAppUpdates: () -> Unit = {},
+  onPreviewUpdateAlert: () -> Unit = {},
+  githubRepoSlug: String = "",
+  githubReleaseState: GitHubReleaseFetchState = GitHubReleaseFetchState.Idle,
+  onSyncGitHubRepo: (String) -> Unit = {},
+  onBroadcastGitHubRelease: (GitHubReleaseInfo) -> Unit = {},
+  onInstallGitHubRelease: (GitHubReleaseInfo) -> Unit = {},
+  onWorkflowCommandCopied: (String) -> Unit = {},
+  showUpdateSection: Boolean = true,
+  showSheetSection: Boolean = true,
 ) {
   val tokens = LocalPortalGlassTokens.current
   val isNewerAvailable = appUpdateRelease?.isUpdateAvailable(currentVersionCode) == true
 
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_googlesheet_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     item {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          text = "App Updates & Sheet Sync",
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-        )
-        Text(
-          text = if (isSuperAdmin) {
-            "Launch new app versions to notify all Staff & Students in real time, and sync institute rosters to Google Sheets."
-          } else {
-            "Check for newly launched app updates from Admin, and sync or export institute sheets."
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
+      Text(
+        text = when {
+          showUpdateSection && !showSheetSection -> "App Updates"
+          showSheetSection && !showUpdateSection -> "Google Sheets & CSV"
+          else -> "App Updates & Sync"
+        },
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+      )
     }
 
-    // In-App Update Manager / Status Card
-    item {
-      GlassCard(
+    if (showUpdateSection) {
+      // In-App Update Manager / Status Card
+      item {
+      OutlinedEditorialCard(
         modifier = Modifier
           .fillMaxWidth()
           .testTag("app_update_manager_card"),
@@ -1517,28 +1850,37 @@ fun AdminGoogleSheetTab(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(
+              horizontal = metrics.cardPadding,
+              vertical = if (metrics.isVeryCompactWidth) 10.dp else 14.dp,
+            ),
+          verticalArrangement = Arrangement.spacedBy(if (metrics.isVeryCompactWidth) 8.dp else 12.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(
-                imageVector = if (isSuperAdmin) Icons.Filled.RocketLaunch else Icons.Filled.SystemUpdate,
+              StylishIconBadge(
+                icon = if (isSuperAdmin) Icons.Filled.RocketLaunch else Icons.Filled.SystemUpdate,
                 contentDescription = null,
-                tint = if (isNewerAvailable) tokens.successText else tokens.primaryAccent,
+                accentColor = if (isNewerAvailable) tokens.successText else tokens.primaryAccent,
+                style = IconBadgeStyle.GRADIENT_SQUIRCLE,
+                size = 40.dp,
+                iconSize = 20.dp,
               )
-              Column {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text = if (isSuperAdmin) "In-App Update Launcher" else "App Version & Updates",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text = "Installed: v$currentVersionName (Build $currentVersionCode)",
@@ -1575,13 +1917,14 @@ fun AdminGoogleSheetTab(
 
           if (appUpdateRelease != null) {
             Surface(
-              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              contentColor = MaterialTheme.colorScheme.onSurface,
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(if (metrics.isVeryCompactWidth) 8.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
               ) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -1608,7 +1951,7 @@ fun AdminGoogleSheetTab(
                   }
                 }
                 Text(
-                  text = "Target Build: v${appUpdateRelease.versionName} (Code ${appUpdateRelease.versionCode})" +
+                  text = "Target Build: v${appUpdateRelease.versionName} (Code ${appUpdateRelease.versionCode}) • ${AppUpdateLinkNormalizer.detectSourceLabel(appUpdateRelease.downloadUrl)}" +
                     if (appUpdateRelease.publishedAtMillis > 0L) " • ${PortalFormatters.formatDate(appUpdateRelease.publishedAtMillis)}" else "",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1625,13 +1968,42 @@ fun AdminGoogleSheetTab(
           } else {
             Text(
               text = if (isSuperAdmin) {
-                "No app update published yet. Launch a new version with a Play Store or Drive HTTPS link to notify all Staff & Students instantly."
+                "No app update published yet. Sync from GitHub Releases or launch a new HTTPS/Drive APK build."
               } else {
                 "Your app is up to date on v$currentVersionName."
               },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+
+          if (isNewerAvailable && appUpdateRelease != null) {
+            Button(
+              onClick = { onInstallAppUpdate(appUpdateRelease.downloadUrl) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .bounceClick()
+                .testTag("staff_install_update_button"),
+              colors = ButtonDefaults.buttonColors(containerColor = tokens.successButtonBg, contentColor = Color.White),
+            ) {
+              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Download & Install v${appUpdateRelease.versionName}")
+            }
+          } else if (appUpdateRelease != null && appUpdateRelease.active) {
+            Surface(
+              color = tokens.primaryAccentBg,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "Broadcast active for devices below Build ${appUpdateRelease.versionCode}. This device is on Build $currentVersionCode (v$currentVersionName).",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.primaryAccent,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
           }
 
           if (isSuperAdmin) {
@@ -1648,7 +2020,7 @@ fun AdminGoogleSheetTab(
                     fontWeight = FontWeight.SemiBold,
                   )
                   Text(
-                    text = "Show live update banner & install prompt to Staff & Students",
+                    text = "Show live update banner, notification & install prompt",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -1661,81 +2033,164 @@ fun AdminGoogleSheetTab(
               }
             }
 
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Button(
+            val hasValidLink = appUpdateRelease != null && appUpdateRelease.downloadUrl.startsWith("https://", ignoreCase = true)
+            if (hasValidLink) {
+              AdaptiveActionPair(
+                spacing = 10.dp,
+                primary = { actionModifier ->
+                  PortalPrimaryButton(
+                    onClick = onLaunchAppUpdateClick,
+                    accentColor = tokens.primaryButtonBg,
+                    modifier = actionModifier.testTag("launch_app_update_button"),
+                  ) {
+                    Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Publish New Build", fontWeight = FontWeight.Bold)
+                  }
+                },
+                secondary = { actionModifier ->
+                  PortalOutlinedActionButton(
+                    onClick = { onInstallAppUpdate(appUpdateRelease!!.downloadUrl) },
+                    accentColor = tokens.primaryAccent,
+                    modifier = actionModifier.testTag("preview_update_link_button"),
+                  ) {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Test Link")
+                  }
+                },
+              )
+            } else {
+              PortalPrimaryButton(
                 onClick = onLaunchAppUpdateClick,
+                accentColor = tokens.primaryButtonBg,
                 modifier = Modifier
-                  .weight(1f)
-                  .bounceClick()
+                  .fillMaxWidth()
                   .testTag("launch_app_update_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = tokens.primaryButtonBg, contentColor = Color.White),
               ) {
                 Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (appUpdateRelease == null) "Launch New Version" else "Publish New Build")
-              }
-              if (appUpdateRelease != null && appUpdateRelease.downloadUrl.startsWith("https://", ignoreCase = true)) {
-                OutlinedButton(
-                  onClick = { onInstallAppUpdate(appUpdateRelease.downloadUrl) },
-                  modifier = Modifier.testTag("preview_update_link_button"),
-                ) {
-                  Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Text("Test Link")
-                }
+                Text(if (appUpdateRelease == null) "Launch New Version" else "Publish New Build", fontWeight = FontWeight.Bold)
               }
             }
-          } else if (isNewerAvailable && appUpdateRelease != null) {
-            Button(
-              onClick = { onInstallAppUpdate(appUpdateRelease.downloadUrl) },
+
+            if (appUpdateRelease != null) {
+              AdaptiveActionPair(
+                spacing = 10.dp,
+                primary = { actionModifier ->
+                  PortalOutlinedActionButton(
+                    onClick = onCheckAppUpdates,
+                    accentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = actionModifier.testTag("check_app_update_button"),
+                  ) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Check Now")
+                  }
+                },
+                secondary = { actionModifier ->
+                  PortalSoftActionButton(
+                    onClick = onPreviewUpdateAlert,
+                    accentColor = tokens.warningText,
+                    modifier = actionModifier.testTag("preview_update_alert_button"),
+                  ) {
+                    Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Test Alert")
+                  }
+                },
+              )
+            } else {
+              PortalOutlinedActionButton(
+                onClick = onCheckAppUpdates,
+                accentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("check_app_update_button"),
+              ) {
+                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Check Now")
+              }
+            }
+          } else {
+            PortalOutlinedActionButton(
+              onClick = onCheckAppUpdates,
+              accentColor = tokens.primaryAccent,
               modifier = Modifier
                 .fillMaxWidth()
-                .bounceClick()
-                .testTag("staff_install_update_button"),
-              colors = ButtonDefaults.buttonColors(containerColor = tokens.successButtonBg, contentColor = Color.White),
+                .testTag("check_app_update_button"),
             ) {
-              Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(8.dp))
-              Text("Download & Install v${appUpdateRelease.versionName}")
+              Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Check for Updates Now")
             }
           }
         }
       }
+      }
+
+      // GitHub Releases Sync & APK Broadcast Card
+      item {
+        GitHubReleasesIntegrationCard(
+          isSuperAdmin = isSuperAdmin,
+          savedRepoSlug = githubRepoSlug,
+          fetchState = githubReleaseState,
+          currentVersionCode = currentVersionCode,
+          onSyncGitHubRepo = onSyncGitHubRepo,
+          onBroadcastGitHubRelease = onBroadcastGitHubRelease,
+          onInstallGitHubRelease = onInstallGitHubRelease,
+          onOpenGitHubUrl = onOpenGoogleSheet,
+        )
+      }
+
+      if (isSuperAdmin) {
+        item {
+          GitHubWorkflowSetupCard(
+            currentVersionCode = currentVersionCode,
+            onCommandCopied = onWorkflowCommandCopied,
+          )
+        }
+      }
     }
 
-    // Master Google Sheet Sync Card
-    item {
-      GlassCard(
+    if (showSheetSection) {
+      // Master Google Sheet Sync Card
+      item {
+      OutlinedEditorialCard(
         modifier = Modifier.fillMaxWidth(),
         accentColor = tokens.primaryAccent,
       ) {
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
+            .padding(metrics.cardPadding),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(
-                imageVector = Icons.Filled.TableChart,
+              StylishIconBadge(
+                icon = Icons.Filled.TableChart,
                 contentDescription = null,
-                tint = tokens.primaryAccent,
+                accentColor = tokens.primaryAccent,
+                style = IconBadgeStyle.GRADIENT_SQUIRCLE,
+                size = 40.dp,
+                iconSize = 20.dp,
               )
               Text(
                 text = "Master Google Sheet Roster",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
               )
             }
             Surface(
@@ -1764,8 +2219,9 @@ fun AdminGoogleSheetTab(
           )
 
           if (!syncedSheetUrl.isNullOrBlank()) {
-            OutlinedButton(
+            PortalSoftActionButton(
               onClick = { onOpenGoogleSheet(syncedSheetUrl) },
+              accentColor = tokens.successText,
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("open_google_sheet_button"),
@@ -1776,33 +2232,33 @@ fun AdminGoogleSheetTab(
             }
           }
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Button(
-              onClick = onSyncGoogleSheet,
-              modifier = Modifier
-                .weight(1f)
-                .testTag("sync_google_sheet_button"),
-              colors = ButtonDefaults.buttonColors(containerColor = tokens.primaryButtonBg, contentColor = Color.White),
-            ) {
-              Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Sync Sheet")
-            }
-            OutlinedButton(
-              onClick = onExportCsvSheet,
-              modifier = Modifier
-                .weight(1f)
-                .testTag("export_csv_sheet_button"),
-            ) {
-              Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Export CSV")
-            }
-          }
+          AdaptiveActionPair(
+            spacing = 10.dp,
+            primary = { actionModifier ->
+              PortalPrimaryButton(
+                onClick = onSyncGoogleSheet,
+                accentColor = tokens.primaryButtonBg,
+                modifier = actionModifier.testTag("sync_google_sheet_button"),
+              ) {
+                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Sync Sheet", fontWeight = FontWeight.Bold)
+              }
+            },
+            secondary = { actionModifier ->
+              PortalOutlinedActionButton(
+                onClick = onExportCsvSheet,
+                accentColor = tokens.primaryAccent,
+                modifier = actionModifier.testTag("export_csv_sheet_button"),
+              ) {
+                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Export CSV")
+              }
+            },
+          )
         }
+      }
       }
     }
   }

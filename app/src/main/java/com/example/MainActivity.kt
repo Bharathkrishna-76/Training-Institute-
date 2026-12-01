@@ -1,7 +1,10 @@
 package com.example
 
+import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -10,13 +13,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +33,7 @@ import com.example.data.model.UserRole
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.GoogleDriveRepository
 import com.example.data.repository.PortalRepository
+import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.AnimatedSplashScreen
 import com.example.ui.components.PortalWelcomeDialog
@@ -46,11 +49,14 @@ import com.example.ui.viewmodel.StudentPortalViewModel
 import com.google.firebase.FirebaseApp
 
 class MainActivity : ComponentActivity() {
+  private var openUpdateRequestId by mutableIntStateOf(0)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (FirebaseApp.getApps(this).isEmpty()) {
       runCatching { FirebaseApp.initializeApp(this) }
     }
+    handleIncomingUpdateIntent(intent)
     enableEdgeToEdge()
     setContent {
       val context = LocalContext.current
@@ -64,9 +70,26 @@ class MainActivity : ComponentActivity() {
         ThemePreference.DARK -> true
       }
 
+      DisposableEffect(isDarkTheme) {
+        enableEdgeToEdge(
+          statusBarStyle = if (isDarkTheme) {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+          } else {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+          },
+          navigationBarStyle = if (isDarkTheme) {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+          } else {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+          },
+        )
+        onDispose {}
+      }
+
       LearningPortalTheme(darkTheme = isDarkTheme) {
         AppContent(
           themePreference = themePreference,
+          openUpdateRequestId = openUpdateRequestId,
           onCycleTheme = {
             val next = when (themePreference) {
               ThemePreference.SYSTEM -> ThemePreference.LIGHT
@@ -80,11 +103,25 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingUpdateIntent(intent)
+  }
+
+  private fun handleIncomingUpdateIntent(incoming: Intent?) {
+    if (incoming?.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_APP_UPDATE, false) == true) {
+      openUpdateRequestId += 1
+      incoming.removeExtra(AppUpdateNotificationHelper.EXTRA_OPEN_APP_UPDATE)
+    }
+  }
 }
 
 @Composable
 private fun AppContent(
   themePreference: ThemePreference,
+  openUpdateRequestId: Int,
   onCycleTheme: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -106,18 +143,18 @@ private fun AppContent(
     authViewModel.attemptSilentSignIn(context)
   }
 
+  LaunchedEffect(openUpdateRequestId) {
+    if (openUpdateRequestId > 0) {
+      showLaunchWelcome = false
+    }
+  }
+
   val authenticatedState = sessionState as? SessionUiState.Authenticated
   if (showLaunchWelcome && authenticatedState != null) {
     val authUser = authenticatedState.profile
-    val tags = when (authUser.parsedRole) {
-      UserRole.SUPER_ADMIN -> listOf("Institute Leader", "Drive & Sheet Sync", "Reexam Controller", "Full RBAC")
-      UserRole.STAFF -> listOf("Faculty Mentor", "Exam Architect", "Reexam Evaluator", "Analytics Viewer")
-      UserRole.STUDENT -> listOf("Active Scholar", "Protected Mode", "Practice Ready", "Daily Streak")
-    }
     PortalWelcomeDialog(
       userName = authUser.displayName,
       roleLabel = authUser.parsedRole.displayLabel,
-      achievementTags = tags,
       onDismiss = { showLaunchWelcome = false },
     )
   }
@@ -170,6 +207,7 @@ private fun AppContent(
                 profile = state.profile,
                 viewModel = adminViewModel,
                 themePreference = themePreference,
+                openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
                 onSignOut = { authViewModel.signOut(context) },
               )
@@ -192,6 +230,7 @@ private fun AppContent(
                 profile = state.profile,
                 viewModel = studentViewModel,
                 themePreference = themePreference,
+                openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
                 onSignOut = { authViewModel.signOut(context) },
               )

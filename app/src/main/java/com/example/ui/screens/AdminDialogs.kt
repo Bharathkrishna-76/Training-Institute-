@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Course
 import com.example.data.model.ExamValidationEngine
 import com.example.data.model.McqBulkParserEngine
@@ -75,6 +77,7 @@ import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.repository.GoogleDriveRepository
 import com.example.ui.components.PortalFormatters
+import com.example.ui.components.ResponsiveDialogBody
 import com.example.ui.theme.LocalPortalGlassTokens
 import java.util.Calendar
 
@@ -108,8 +111,7 @@ fun CreateCourseDialog(
     onDismissRequest = onDismiss,
     title = { Text("Create New Course") },
     text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         OutlinedTextField(
@@ -250,10 +252,7 @@ fun StudentEditorDialog(
     onDismissRequest = onDismiss,
     title = { Text(if (existingStudent == null) "Add Student" else "Edit Student") },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 480.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         OutlinedTextField(
@@ -332,9 +331,13 @@ fun StudentEditorDialog(
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Text("Account Active", style = MaterialTheme.typography.bodyMedium)
+          Text(
+            text = "Account Active",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+          )
           Switch(checked = active, onCheckedChange = { active = it })
         }
 
@@ -372,7 +375,7 @@ fun StudentEditorDialog(
                 },
               )
               Spacer(Modifier.width(6.dp))
-              Column {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(course.title, style = MaterialTheme.typography.bodyMedium)
                 Text(
                   text = "${course.code} • ${course.category}",
@@ -462,7 +465,7 @@ fun ExtendLicenseDialog(
     onDismissRequest = onDismiss,
     title = { Text("Extend License • ${student.fullName}") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      ResponsiveDialogBody(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
           text = "Current expiry: ${PortalFormatters.formatDate(student.licenseExpiryMillis)}",
           style = MaterialTheme.typography.bodySmall,
@@ -565,12 +568,13 @@ fun UploadMaterialDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+    modifier = Modifier
+      .fillMaxWidth(0.92f)
+      .widthIn(max = 560.dp),
     title = { Text("Upload Material to Google Drive") },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 500.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
@@ -579,24 +583,28 @@ fun UploadMaterialDialog(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
           FilterChip(
             selected = !useLinkMode,
             onClick = { useLinkMode = false; error = null },
-            label = { Text("Upload File (Max 250 MB)") },
+            label = { Text("Upload File (Max 250 MB)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
           )
           FilterChip(
             selected = useLinkMode,
             onClick = { useLinkMode = true; error = null },
-            label = { Text("Drive Link") },
+            label = { Text("Drive Link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
           )
         }
 
         OutlinedTextField(
           value = title,
           onValueChange = { title = it; error = null },
-          label = { Text("Material Title") },
-          placeholder = { Text("e.g. Module 1 Notes") },
+          label = { Text("Material Title", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = { Text("e.g. Module 1 Notes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
@@ -608,14 +616,15 @@ fun UploadMaterialDialog(
           value = mainFolderName,
           onValueChange = { mainFolderName = it.take(100); error = null },
           leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null) },
-          label = { Text("Main Folder in Google Drive") },
-          placeholder = { Text("e.g. ${course.code} or Lecture Notes") },
+          label = { Text("Main Folder in Drive", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = { Text("e.g. ${course.code} or Lecture Notes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("material_main_folder_input"),
         )
         FlowRow(
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -623,7 +632,7 @@ fun UploadMaterialDialog(
             FilterChip(
               selected = mainFolderName.equals(preset, ignoreCase = true),
               onClick = { mainFolderName = preset },
-              label = { Text(preset) },
+              label = { Text(preset, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
         }
@@ -632,14 +641,15 @@ fun UploadMaterialDialog(
           value = subFolderName,
           onValueChange = { subFolderName = it.take(100); error = null },
           leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null) },
-          label = { Text("Subfolder (Optional)") },
-          placeholder = { Text("e.g. Unit 1, PDF Notes, Lab Manual") },
+          label = { Text("Subfolder (Optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = { Text("e.g. Unit 1, PDF Notes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("material_sub_folder_input"),
         )
         FlowRow(
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -649,7 +659,7 @@ fun UploadMaterialDialog(
               onClick = {
                 subFolderName = if (subFolderName.equals(subPreset, ignoreCase = true)) "" else subPreset
               },
-              label = { Text(subPreset) },
+              label = { Text(subPreset, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
         }
@@ -712,7 +722,10 @@ fun UploadMaterialDialog(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
             MaterialFileType.entries.forEach { type ->
               FilterChip(
                 selected = linkFileType == type,
@@ -785,8 +798,7 @@ fun AddStaffDialog(
     onDismissRequest = onDismiss,
     title = { Text("Create Staff Account") },
     text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         OutlinedTextField(
@@ -854,6 +866,9 @@ fun AddStaffDialog(
 fun AddTestQuestionDialog(
   courses: List<Course>,
   initialCourse: Course? = null,
+  existingQuestion: TestQuestion? = null,
+  isDuplicateMode: Boolean = false,
+  existingCourseQuestionCount: (String) -> Int = { 0 },
   onConfirm: (
     course: Course,
     testMode: TestMode,
@@ -866,32 +881,79 @@ fun AddTestQuestionDialog(
   onDismiss: () -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  var selectedCourseId by remember(courses, initialCourse) {
-    mutableStateOf(initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty())
+  val isEditing = existingQuestion != null && !isDuplicateMode
+  var selectedCourseId by remember(courses, initialCourse, existingQuestion) {
+    mutableStateOf(
+      existingQuestion?.courseId?.takeIf { id -> courses.any { it.id == id } }
+        ?: initialCourse?.id
+        ?: courses.firstOrNull()?.id.orEmpty()
+    )
   }
-  LaunchedEffect(courses, initialCourse) {
+  LaunchedEffect(courses, initialCourse, existingQuestion) {
     if (selectedCourseId.isBlank() || courses.none { it.id == selectedCourseId }) {
-      selectedCourseId = initialCourse?.id ?: courses.firstOrNull()?.id.orEmpty()
+      selectedCourseId = existingQuestion?.courseId?.takeIf { id -> courses.any { it.id == id } }
+        ?: initialCourse?.id
+        ?: courses.firstOrNull()?.id.orEmpty()
     }
   }
-  var shareInBothPracticeAndFinal by remember { mutableStateOf(true) }
-  var selectedMode by remember { mutableStateOf(TestMode.PRACTICE) }
-  var questionText by remember { mutableStateOf("") }
-  var optionA by remember { mutableStateOf("") }
-  var optionB by remember { mutableStateOf("") }
-  var optionC by remember { mutableStateOf("") }
-  var optionD by remember { mutableStateOf("") }
-  var correctIndex by remember { mutableStateOf(0) }
+  var shareInBothPracticeAndFinal by remember(existingQuestion) {
+    mutableStateOf(
+      if (existingQuestion != null) {
+        existingQuestion.isIncludedInPractice() && existingQuestion.isIncludedInFinal()
+      } else {
+        true
+      }
+    )
+  }
+  var selectedMode by remember(existingQuestion) {
+    mutableStateOf(existingQuestion?.parsedMode ?: TestMode.PRACTICE)
+  }
+  var questionText by remember(existingQuestion) { mutableStateOf(existingQuestion?.questionText.orEmpty()) }
+  var optionA by remember(existingQuestion) { mutableStateOf(existingQuestion?.options?.getOrNull(0).orEmpty()) }
+  var optionB by remember(existingQuestion) { mutableStateOf(existingQuestion?.options?.getOrNull(1).orEmpty()) }
+  var optionC by remember(existingQuestion) { mutableStateOf(existingQuestion?.options?.getOrNull(2).orEmpty()) }
+  var optionD by remember(existingQuestion) { mutableStateOf(existingQuestion?.options?.getOrNull(3).orEmpty()) }
+  var correctIndex by remember(existingQuestion) {
+    mutableStateOf((existingQuestion?.correctOptionIndex ?: 0).coerceIn(0, 3))
+  }
   var error by remember { mutableStateOf<String?>(null) }
+  val chosenPreviewCourse = courses.firstOrNull { it.id == selectedCourseId } ?: courses.firstOrNull()
+  val nextQuestionNumber = (chosenPreviewCourse?.let { existingCourseQuestionCount(it.id) } ?: 0) + 1
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add Manual MCQ Question") },
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = when {
+            isEditing -> "Edit MCQ Question"
+            isDuplicateMode -> "Duplicate MCQ Question"
+            else -> "Add Manual MCQ Question"
+          },
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (chosenPreviewCourse != null) {
+          Surface(
+            color = tokens.primaryAccentBg,
+            shape = RoundedCornerShape(8.dp),
+          ) {
+            Text(
+              text = if (isEditing) {
+                "Editing • ${chosenPreviewCourse.code}"
+              } else {
+                "Question #$nextQuestionNumber • ${chosenPreviewCourse.code}"
+              },
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = tokens.primaryAccent,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+          }
+        }
+      }
+    },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 520.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (error != null) {
@@ -917,16 +979,17 @@ fun AddTestQuestionDialog(
             style = MaterialTheme.typography.bodySmall,
           )
         } else {
-          Text("Select Course", style = MaterialTheme.typography.labelMedium)
+          Text("Select Course", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             courses.forEach { course ->
+              val qCount = existingCourseQuestionCount(course.id)
               FilterChip(
                 selected = selectedCourseId == course.id,
                 onClick = { selectedCourseId = course.id; error = null },
-                label = { Text(course.code) },
+                label = { Text("${course.code} ($qCount Qs)") },
               )
             }
           }
@@ -1070,7 +1133,7 @@ fun AddTestQuestionDialog(
         },
         modifier = Modifier.testTag("save_mcq_question_button"),
       ) {
-        Text("Save Question")
+        Text(if (isEditing) "Update Question" else "Save Question")
       }
     },
     dismissButton = {
@@ -1109,10 +1172,7 @@ fun SelectFinalExamQuestionsDialog(
     onDismissRequest = onDismiss,
     title = { Text("Select Questions for Final Exam") },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 480.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
@@ -1149,10 +1209,10 @@ fun SelectFinalExamQuestionsDialog(
             )
           }
         } else {
-          Row(
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
               text = "${selectedFinalIds.size} of ${courseQuestions.size} selected",
@@ -1160,7 +1220,7 @@ fun SelectFinalExamQuestionsDialog(
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.primary,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               TextButton(onClick = { selectedFinalIds = courseQuestions.map { it.id }.toSet() }) {
                 Text("Select All")
               }
@@ -1171,10 +1231,11 @@ fun SelectFinalExamQuestionsDialog(
           }
 
           val tokens = LocalPortalGlassTokens.current
-          courseQuestions.forEach { q ->
+          courseQuestions.forEachIndexed { index, q ->
             val checked = q.id in selectedFinalIds
             Surface(
-              color = if (checked) tokens.primaryAccentBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+              color = if (checked) tokens.primaryAccentBg else MaterialTheme.colorScheme.surfaceVariant,
+              contentColor = MaterialTheme.colorScheme.onSurface,
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier
                 .fillMaxWidth()
@@ -1199,9 +1260,10 @@ fun SelectFinalExamQuestionsDialog(
                 Spacer(Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = q.questionText,
+                    text = "Q${index + 1}. ${q.questionText}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -1259,6 +1321,7 @@ fun SelectFinalExamQuestionsDialog(
 fun BulkUploadMcqDialog(
   courses: List<Course>,
   initialCourse: Course? = null,
+  existingCourseQuestionCount: (String) -> Int = { 0 },
   onConfirm: (
     course: Course,
     questions: List<ParsedMcq>,
@@ -1332,10 +1395,7 @@ fun BulkUploadMcqDialog(
       }
     },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 520.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
@@ -1356,10 +1416,11 @@ fun BulkUploadMcqDialog(
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             courses.forEach { course ->
+              val currentCount = existingCourseQuestionCount(course.id)
               FilterChip(
                 selected = selectedCourseId == course.id,
                 onClick = { selectedCourseId = course.id },
-                label = { Text("${course.code} • ${course.category}") },
+                label = { Text("${course.code} ($currentCount Qs)") },
                 modifier = Modifier.testTag("bulk_target_course_${course.id}"),
               )
             }
@@ -1402,9 +1463,9 @@ fun BulkUploadMcqDialog(
             }
 
             if (!dualModeEnabled) {
-              Row(
+              FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 FilterChip(
                   selected = !singleModeTargetFinal,
@@ -1553,10 +1614,10 @@ fun BulkUploadMcqDialog(
         }
 
         // Format Guide & Load Sample Button
-        Row(
+        FlowRow(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           TextButton(onClick = { showSampleGuide = !showSampleGuide }) {
             Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1623,10 +1684,12 @@ fun BulkUploadMcqDialog(
                     fontWeight = FontWeight.Bold,
                     color = tokens.successText,
                   )
+                  val startNo = (chosenCourse?.let { existingCourseQuestionCount(it.id) } ?: 0) + 1
+                  val endNo = startNo + validQuestions.size - 1
                   Text(
-                    text = "Ready to import into ${chosenCourse?.code ?: "course"}",
+                    text = "Will be numbered Q$startNo – Q$endNo in ${chosenCourse?.code ?: "course"}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurface,
                   )
                 }
               }
@@ -1636,6 +1699,7 @@ fun BulkUploadMcqDialog(
           if (skippedErrors.isNotEmpty()) {
             Surface(
               color = tokens.warningBg,
+              contentColor = MaterialTheme.colorScheme.onSurface,
               shape = RoundedCornerShape(8.dp),
               modifier = Modifier
                 .fillMaxWidth()
@@ -1656,7 +1720,7 @@ fun BulkUploadMcqDialog(
                     Text(
                       text = "• $err",
                       style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      color = MaterialTheme.colorScheme.onSurface,
                     )
                   }
                 }
@@ -1664,31 +1728,35 @@ fun BulkUploadMcqDialog(
             }
           }
 
-          // Question Previews (Show up to 5 with count)
+          // Question Previews (Show up to 5 with live question numbers)
           if (validQuestions.isNotEmpty()) {
+            val startNo = (chosenCourse?.let { existingCourseQuestionCount(it.id) } ?: 0) + 1
             Text(
-              text = "Preview (${validQuestions.size} questions):",
+              text = "Preview (${validQuestions.size} questions, starting at Q$startNo):",
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
             )
             validQuestions.take(5).forEachIndexed { idx, q ->
               Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                   Text(
-                    text = "Q${idx + 1}. ${q.questionText}",
+                    text = "Q${startNo + idx}. ${q.questionText}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                   )
                   val optLabels = listOf("A", "B", "C", "D")
                   q.options.forEachIndexed { optIdx, optText ->
                     val isCorrect = optIdx == q.correctOptionIndex
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                       horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                       Text(
                         text = "${optLabels.getOrElse(optIdx) { "${optIdx + 1}" }}) $optText",
@@ -1801,10 +1869,7 @@ fun ConfigureStudentTestsDialog(
     onDismissRequest = onDismiss,
     title = { Text("Configure Online Exams • ${student.fullName}") },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 500.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
@@ -2146,10 +2211,7 @@ fun ConductReexaminationDialog(
     onDismissRequest = onDismiss,
     title = { Text("Conduct Reexamination (${selectedStudents.size})") },
     text = {
-      Column(
-        modifier = Modifier
-          .heightIn(max = 420.dp)
-          .verticalScroll(rememberScrollState()),
+      ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
@@ -2193,10 +2255,15 @@ fun ConductReexaminationDialog(
 
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Update Qs & Timer for Reexam", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+          Text(
+            text = "Update Qs & Timer for Reexam",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+          )
           Switch(checked = overrideLimits, onCheckedChange = { overrideLimits = it })
         }
 

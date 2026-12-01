@@ -15,8 +15,11 @@ import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
+import com.example.data.repository.GitHubReleaseConfigStore
+import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
 import com.example.data.repository.PortalRepository
+import com.example.ui.components.AppUpdateLinkNormalizer
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -109,21 +113,101 @@ class StudentPortalViewModel(
         initialValue = UiState.Loading,
       )
 
+  private val _manualAppUpdateOverride = MutableStateFlow<AppUpdateRelease?>(null)
+
   val appUpdateState: StateFlow<AppUpdateRelease?> =
-    portalRepository.observeAppUpdateRelease()
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        Log.w(TAG, "Error observing app update release", firestoreError ?: error)
-        emit(null)
+    combine(
+      portalRepository.observeAppUpdateRelease()
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          Log.w(TAG, "Error observing app update release", firestoreError ?: error)
+          emit(null)
+        },
+      _manualAppUpdateOverride,
+    ) { live, manual ->
+      when {
+        live != null && manual != null ->
+          if (manual.publishedAtMillis >= live.publishedAtMillis) manual else live
+        live != null -> live
+        else -> manual
       }
+    }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = null,
       )
+
+  init {
+    viewModelScope.launch {
+      portalRepository.fetchLatestAppUpdateFromServer().onSuccess { release ->
+        if (release != null) {
+          _manualAppUpdateOverride.value = release
+        }
+      }
+    }
+  }
+
+  fun checkForAppUpdates(
+    currentVersionCode: Int,
+    currentVersionName: String,
+    context: Context? = null,
+    onResult: (updateAvailable: Boolean, message: String, release: AppUpdateRelease?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val result = portalRepository.fetchLatestAppUpdateFromServer()
+      val firestoreRelease = result.getOrNull()
+
+      val repoSlug = AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty())
+        ?: context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }?.takeIf { it.isNotBlank() }
+
+      val githubRelease = if (!repoSlug.isNullOrBlank()) {
+        GitHubReleasesClient.fetchLatestRelease(repoSlug).getOrNull()
+          ?.takeIf { it.hasInstallableApk }
+          ?.toAppUpdateRelease()
+      } else {
+        null
+      }
+
+      val resolvedRelease = when {
+        firestoreRelease != null && githubRelease != null -> {
+          if (githubRelease.versionCode > firestoreRelease.versionCode) githubRelease else firestoreRelease
+        }
+        firestoreRelease != null -> firestoreRelease
+        githubRelease != null -> githubRelease
+        else -> null
+      }
+
+      if (resolvedRelease != null) {
+        _manualAppUpdateOverride.value = resolvedRelease
+      }
+
+      if (resolvedRelease != null && resolvedRelease.isUpdateAvailable(currentVersionCode)) {
+        val sourceLabel = AppUpdateLinkNormalizer.detectSourceLabel(resolvedRelease.downloadUrl)
+        onResult(
+          true,
+          "New version v${resolvedRelease.versionName} (Build ${resolvedRelease.versionCode}) available via $sourceLabel!",
+          resolvedRelease,
+        )
+      } else if (result.isFailure && resolvedRelease == null) {
+        onResult(
+          false,
+          result.exceptionOrNull()?.localizedMessage ?: "Unable to check for updates right now.",
+          null,
+        )
+      } else {
+        val latestInfo = resolvedRelease?.let { " (Latest: v${it.versionName} Build ${it.versionCode})" }.orEmpty()
+        onResult(
+          false,
+          "You are up to date on v$currentVersionName (Build $currentVersionCode)$latestInfo.",
+          resolvedRelease,
+        )
+      }
+    }
+  }
 
   private val _selectedCourseId = MutableStateFlow<String?>(null)
   val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()

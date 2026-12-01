@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -36,31 +39,49 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -69,6 +90,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -84,17 +107,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -111,9 +137,28 @@ import com.example.data.model.TestQuestion
 import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.repository.GitHubReleaseInfo
+import com.example.ui.components.AccentRailCard
 import com.example.ui.components.AppUpdateNotificationBanner
+import com.example.ui.components.AppUpdateNotificationHelper
+import com.example.ui.components.CourseListSkeleton
+import com.example.ui.components.DesignerSymbolButton
+import com.example.ui.components.GradientHeroBannerCard
+import com.example.ui.components.MaterialListSkeleton
+import com.example.ui.components.IconBadgeStyle
+import com.example.ui.components.PortalActionIconPill
+import com.example.ui.components.PortalCurvedBottomNavBar
+import com.example.ui.components.PortalCurvedNavItem
+import com.example.ui.components.PortalOutlinedActionButton
+import com.example.ui.components.PortalPrimaryButton
+import com.example.ui.components.PortalSoftActionButton
+import com.example.ui.components.StudentListSkeleton
+import com.example.ui.components.StylishIconBadge
+import com.example.ui.components.TonalInsetCard
 import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.AuroraBackground
+import com.example.ui.components.CategorizedOptionItem
+import com.example.ui.components.CategorizedOptionTile
 import com.example.ui.components.CategorySectionHeader
 import com.example.ui.components.CourseSummaryCard
 import com.example.ui.components.GlassCard
@@ -123,16 +168,42 @@ import com.example.ui.components.LaunchAppUpdateDialog
 import com.example.ui.components.LicenseStatusBadge
 import com.example.ui.components.MaterialItemCard
 import com.example.ui.components.PdfViewerDialog
+import com.example.ui.components.PortalCategorizedDrawerSheet
+import com.example.ui.components.PortalCategoryTabItem
+import com.example.ui.components.PortalCategoryTabStrip
+import com.example.ui.components.PortalDrawerCategory
+import com.example.ui.components.PortalDrawerEntry
+import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
+import com.example.ui.components.ProvidePortalLayoutMetrics
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.bounceClick
+import com.example.ui.components.currentPortalLayoutMetrics
 import com.example.ui.components.openAppUpdateLink
 import com.example.ui.components.portalDockItemColors
 import com.example.ui.theme.LocalPortalGlassTokens
 import com.example.ui.viewmodel.AdminActionState
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.ui.viewmodel.MaterialOpenState
+import kotlinx.coroutines.launch
+
+private data class AdminRoleNavItem(
+  val index: Int,
+  val label: String,
+  val railLabel: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+  val contentDescription: String,
+  val testTag: String,
+)
+
+private data class CenterDockAction(
+  val icon: ImageVector,
+  val contentDescription: String,
+  val testTag: String,
+  val onClick: () -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,6 +212,7 @@ fun AdminPortalScreen(
   viewModel: AdminPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
+  openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -159,17 +231,24 @@ fun AdminPortalScreen(
   val materialOpenState by viewModel.materialOpenState.collectAsStateWithLifecycle()
   val syncedSheetInfo by viewModel.syncedSheetInfo.collectAsStateWithLifecycle()
   val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
+  val githubRepoSlug by viewModel.githubRepoSlug.collectAsStateWithLifecycle()
+  val githubReleaseState by viewModel.githubReleaseState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showCreateCourseDialog by remember { mutableStateOf(false) }
   var showUploadMaterialDialog by remember { mutableStateOf(false) }
   var showAddStaffDialog by remember { mutableStateOf(false) }
   var showAddQuestionDialog by remember { mutableStateOf(false) }
+  var editingQuestion by remember { mutableStateOf<TestQuestion?>(null) }
+  var duplicatingQuestion by remember { mutableStateOf<TestQuestion?>(null) }
   var showSelectFinalQuestionsDialog by remember { mutableStateOf(false) }
   var showBulkUploadDialog by remember { mutableStateOf(false) }
   var showLaunchUpdateDialog by remember { mutableStateOf(false) }
+  var prefilledGitHubRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+  var githubDirectInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
   var showStaffUpdateDialog by remember { mutableStateOf(false) }
-  var dismissedUpdateVersionCode by rememberSaveable { mutableIntStateOf(0) }
+  var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
+  var showPreviewUpdateDialog by remember { mutableStateOf(false) }
   var editingStudent by remember { mutableStateOf<StudentRecord?>(null) }
   var showAddStudentDialog by remember { mutableStateOf(false) }
   var extendingStudent by remember { mutableStateOf<StudentRecord?>(null) }
@@ -179,15 +258,50 @@ fun AdminPortalScreen(
   var confirmDeleteStudent by remember { mutableStateOf<StudentRecord?>(null) }
   var confirmDeleteCourse by remember { mutableStateOf<Course?>(null) }
   var confirmDeleteQuestion by remember { mutableStateOf<TestQuestion?>(null) }
+  var showQuickActionsSheet by remember { mutableStateOf(false) }
 
   val snackbarHostState = remember { SnackbarHostState() }
-  val isStaffUpdateAvailable = !isSuperAdmin &&
-    appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+  val isUpdateAvailable = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
 
-  LaunchedEffect(isStaffUpdateAvailable, appUpdateRelease?.versionCode, appUpdateRelease?.mandatory) {
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
     val rel = appUpdateRelease
-    if (isStaffUpdateAvailable && rel != null) {
-      if (rel.mandatory || rel.versionCode != dismissedUpdateVersionCode) {
+    if (granted && isUpdateAvailable && rel != null) {
+      AppUpdateNotificationHelper.notifyUpdateAvailable(context, rel)
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    AppUpdateNotificationHelper.ensureChannel(context)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      !AppUpdateNotificationHelper.hasNotificationPermission(context)
+    ) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  LaunchedEffect(openUpdateRequestId, appUpdateRelease) {
+    if (openUpdateRequestId > 0 && appUpdateRelease != null) {
+      showStaffUpdateDialog = true
+      if (!isUpdateAvailable) {
+        showPreviewUpdateDialog = true
+      }
+    }
+  }
+
+  LaunchedEffect(
+    isUpdateAvailable,
+    appUpdateRelease?.versionCode,
+    appUpdateRelease?.publishedAtMillis,
+    appUpdateRelease?.mandatory,
+    appUpdateRelease?.downloadUrl,
+  ) {
+    val rel = appUpdateRelease
+    if (isUpdateAvailable && rel != null) {
+      AppUpdateNotificationHelper.notifyUpdateAvailable(context, rel)
+      val releaseKey = "${rel.versionCode}_${rel.publishedAtMillis}"
+      if ((rel.mandatory && !isSuperAdmin) || releaseKey != dismissedUpdateKey) {
         showStaffUpdateDialog = true
       }
     }
@@ -284,8 +398,19 @@ fun AdminPortalScreen(
       existingRelease = appUpdateRelease,
       currentVersionCode = BuildConfig.VERSION_CODE,
       currentVersionName = BuildConfig.VERSION_NAME,
+      prefilledGitHubRelease = prefilledGitHubRelease,
+      savedGitHubRepo = githubRepoSlug,
+      onFetchFromGitHub = { repoInput, onLoaded, onError ->
+        viewModel.fetchLatestGitHubReleaseForDialog(
+          context = context,
+          rawRepoInput = repoInput,
+          onLoaded = onLoaded,
+          onError = onError,
+        )
+      },
       onPublish = { versionCode, versionName, title, notes, url, mandatory ->
         showLaunchUpdateDialog = false
+        prefilledGitHubRelease = null
         viewModel.publishAppUpdate(
           versionCode = versionCode,
           versionName = versionName,
@@ -295,20 +420,35 @@ fun AdminPortalScreen(
           mandatory = mandatory,
         )
       },
-      onDismiss = { showLaunchUpdateDialog = false },
+      onDismiss = {
+        showLaunchUpdateDialog = false
+        prefilledGitHubRelease = null
+      },
     )
   }
 
-  if (isStaffUpdateAvailable && showStaffUpdateDialog && appUpdateRelease != null) {
+  githubDirectInstallRelease?.let { ghRelease ->
+    AppUpdatePromptDialog(
+      release = ghRelease.toAppUpdateRelease(),
+      currentVersionName = BuildConfig.VERSION_NAME,
+      currentVersionCode = BuildConfig.VERSION_CODE,
+      allowDismissEvenIfMandatory = true,
+      expectedSha256 = ghRelease.apkAsset?.sha256Digest,
+      onDismiss = { githubDirectInstallRelease = null },
+    )
+  }
+
+  if ((isUpdateAvailable && showStaffUpdateDialog || showPreviewUpdateDialog) && appUpdateRelease != null) {
     val activeRelease = appUpdateRelease!!
     AppUpdatePromptDialog(
       release = activeRelease,
       currentVersionName = BuildConfig.VERSION_NAME,
       currentVersionCode = BuildConfig.VERSION_CODE,
-      onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+      allowDismissEvenIfMandatory = isSuperAdmin || showPreviewUpdateDialog,
       onDismiss = {
-        dismissedUpdateVersionCode = activeRelease.versionCode
+        dismissedUpdateKey = "${activeRelease.versionCode}_${activeRelease.publishedAtMillis}"
         showStaffUpdateDialog = false
+        showPreviewUpdateDialog = false
       },
     )
   }
@@ -408,10 +548,15 @@ fun AdminPortalScreen(
     )
   }
 
+  val courseQuestionCountLookup: (String) -> Int = { courseId ->
+    testQuestions.count { it.courseId == courseId }
+  }
+
   if (showAddQuestionDialog) {
     AddTestQuestionDialog(
       courses = courses,
       initialCourse = selectedCourse,
+      existingCourseQuestionCount = courseQuestionCountLookup,
       onConfirm = { course, mode, questionText, options, correctIdx, includeInPractice, includeInFinal ->
         showAddQuestionDialog = false
         viewModel.addTestQuestion(
@@ -425,6 +570,55 @@ fun AdminPortalScreen(
         )
       },
       onDismiss = { showAddQuestionDialog = false },
+    )
+  }
+
+  if (editingQuestion != null) {
+    val targetQ = editingQuestion!!
+    AddTestQuestionDialog(
+      courses = courses,
+      initialCourse = courses.firstOrNull { it.id == targetQ.courseId } ?: selectedCourse,
+      existingQuestion = targetQ,
+      isDuplicateMode = false,
+      existingCourseQuestionCount = courseQuestionCountLookup,
+      onConfirm = { course, mode, questionText, options, correctIdx, includeInPractice, includeInFinal ->
+        editingQuestion = null
+        viewModel.updateTestQuestion(
+          existingQuestion = targetQ,
+          course = course,
+          testMode = mode,
+          questionText = questionText,
+          options = options,
+          correctOptionIndex = correctIdx,
+          includeInPractice = includeInPractice,
+          includeInFinal = includeInFinal,
+        )
+      },
+      onDismiss = { editingQuestion = null },
+    )
+  }
+
+  if (duplicatingQuestion != null) {
+    val sourceQ = duplicatingQuestion!!
+    AddTestQuestionDialog(
+      courses = courses,
+      initialCourse = courses.firstOrNull { it.id == sourceQ.courseId } ?: selectedCourse,
+      existingQuestion = sourceQ,
+      isDuplicateMode = true,
+      existingCourseQuestionCount = courseQuestionCountLookup,
+      onConfirm = { course, mode, questionText, options, correctIdx, includeInPractice, includeInFinal ->
+        duplicatingQuestion = null
+        viewModel.addTestQuestion(
+          course = course,
+          testMode = mode,
+          questionText = questionText,
+          options = options,
+          correctOptionIndex = correctIdx,
+          includeInPractice = includeInPractice,
+          includeInFinal = includeInFinal,
+        )
+      },
+      onDismiss = { duplicatingQuestion = null },
     )
   }
 
@@ -445,6 +639,7 @@ fun AdminPortalScreen(
     BulkUploadMcqDialog(
       courses = courses,
       initialCourse = selectedCourse,
+      existingCourseQuestionCount = courseQuestionCountLookup,
       onConfirm = { course, questions, includeInPractice, includeInFinal ->
         showBulkUploadDialog = false
         viewModel.addBulkTestQuestions(
@@ -576,106 +771,706 @@ fun AdminPortalScreen(
     )
   }
 
-  val fourthTabLabel = if (isSuperAdmin) "Staff & Exams" else "Exams"
-  val fourthTabIcon = Icons.Filled.Quiz
+  if (showQuickActionsSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showQuickActionsSheet = false },
+      containerColor = tokens.glassSurfaceElevated,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.testTag("admin_quick_actions_sheet"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = if (isSuperAdmin) "Quick Actions" else "Faculty Quick Actions",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.padding(bottom = 4.dp),
+        )
+        if (isSuperAdmin) {
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_course",
+              title = "Create Course",
+              icon = Icons.Filled.Add,
+              accentColor = tokens.primaryAccent,
+              testTag = "quick_action_create_course",
+              onClick = {
+                showQuickActionsSheet = false
+                showCreateCourseDialog = true
+              },
+            ),
+          )
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_student",
+              title = "Enroll Student",
+              icon = Icons.Filled.PersonAdd,
+              accentColor = tokens.successText,
+              testTag = "quick_action_add_student",
+              onClick = {
+                showQuickActionsSheet = false
+                showAddStudentDialog = true
+              },
+            ),
+          )
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_staff",
+              title = "Add Staff Member",
+              icon = Icons.Filled.Badge,
+              accentColor = MaterialTheme.colorScheme.secondary,
+              testTag = "quick_action_add_staff",
+              onClick = {
+                showQuickActionsSheet = false
+                showAddStaffDialog = true
+              },
+            ),
+          )
+        }
+        if (courses.isNotEmpty()) {
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_mcq",
+              title = "Add MCQ Question",
+              icon = Icons.Filled.Quiz,
+              accentColor = tokens.primaryAccent,
+              testTag = "quick_action_add_mcq",
+              onClick = {
+                showQuickActionsSheet = false
+                showAddQuestionDialog = true
+              },
+            ),
+          )
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_bulk_mcq",
+              title = "Bulk Upload MCQs",
+              icon = Icons.Filled.UploadFile,
+              accentColor = MaterialTheme.colorScheme.secondary,
+              testTag = "quick_action_bulk_mcq",
+              onClick = {
+                showQuickActionsSheet = false
+                showBulkUploadDialog = true
+              },
+            ),
+          )
+        }
+        CategorizedOptionTile(
+          item = CategorizedOptionItem(
+            id = "qa_analytics",
+            title = "Analytics & Charts",
+            icon = Icons.Filled.Analytics,
+            accentColor = tokens.roseAccent,
+            testTag = "quick_action_analytics",
+            onClick = {
+              showQuickActionsSheet = false
+              selectedTab = 5
+            },
+          ),
+        )
+        CategorizedOptionTile(
+          item = CategorizedOptionItem(
+            id = "qa_sync",
+            title = "Logs, Sheets & Updates",
+            icon = Icons.Filled.History,
+            accentColor = tokens.amberAccent,
+            testTag = "quick_action_sync_hub",
+            onClick = {
+              showQuickActionsSheet = false
+              selectedTab = 3
+            },
+          ),
+        )
+        if (isSuperAdmin) {
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_update",
+              title = "Launch App Update",
+              icon = Icons.Filled.RocketLaunch,
+              accentColor = tokens.tealAccent,
+              testTag = "quick_action_launch_update",
+              onClick = {
+                showQuickActionsSheet = false
+                showLaunchUpdateDialog = true
+              },
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  val roleNavItems = remember(isSuperAdmin) {
+    if (isSuperAdmin) {
+      listOf(
+        AdminRoleNavItem(
+          index = 0,
+          label = "Home",
+          railLabel = "Dashboard",
+          selectedIcon = Icons.Filled.Home,
+          unselectedIcon = Icons.Outlined.Home,
+          contentDescription = "Super Admin Home & Results",
+          testTag = "admin_tab_analytics",
+        ),
+        AdminRoleNavItem(
+          index = 1,
+          label = "Courses",
+          railLabel = "Courses",
+          selectedIcon = Icons.Filled.MenuBook,
+          unselectedIcon = Icons.Outlined.MenuBook,
+          contentDescription = "Courses & Drive Library",
+          testTag = "admin_tab_courses",
+        ),
+        AdminRoleNavItem(
+          index = 2,
+          label = "Students",
+          railLabel = "Students",
+          selectedIcon = Icons.Filled.School,
+          unselectedIcon = Icons.Outlined.School,
+          contentDescription = "Student Roster & Licenses",
+          testTag = "admin_tab_students",
+        ),
+        AdminRoleNavItem(
+          index = 3,
+          label = "Hub",
+          railLabel = "Logs & Sync",
+          selectedIcon = Icons.Filled.History,
+          unselectedIcon = Icons.Outlined.History,
+          contentDescription = "Logs, Sheets & Updates",
+          testTag = "admin_tab_sheet_sync",
+        ),
+        AdminRoleNavItem(
+          index = 4,
+          label = "Exams",
+          railLabel = "Staff & Exams",
+          selectedIcon = Icons.Filled.Quiz,
+          unselectedIcon = Icons.Outlined.Quiz,
+          contentDescription = "Staff & MCQ Exam Bank",
+          testTag = "admin_tab_exams_staff",
+        ),
+        AdminRoleNavItem(
+          index = 5,
+          label = "Analytics",
+          railLabel = "Analytics",
+          selectedIcon = Icons.Filled.Analytics,
+          unselectedIcon = Icons.Outlined.Analytics,
+          contentDescription = "Analytics & Data Charts",
+          testTag = "admin_tab_analytics_charts",
+        ),
+      )
+    } else {
+      listOf(
+        AdminRoleNavItem(
+          index = 0,
+          label = "Home",
+          railLabel = "Staff Home",
+          selectedIcon = Icons.Filled.Home,
+          unselectedIcon = Icons.Outlined.Home,
+          contentDescription = "Staff Dashboard",
+          testTag = "admin_tab_analytics",
+        ),
+        AdminRoleNavItem(
+          index = 1,
+          label = "Notes",
+          railLabel = "Course Notes",
+          selectedIcon = Icons.Filled.MenuBook,
+          unselectedIcon = Icons.Outlined.MenuBook,
+          contentDescription = "Course Study Notes",
+          testTag = "admin_tab_courses",
+        ),
+        AdminRoleNavItem(
+          index = 2,
+          label = "Students",
+          railLabel = "Students",
+          selectedIcon = Icons.Filled.School,
+          unselectedIcon = Icons.Outlined.School,
+          contentDescription = "Student Exam Controls",
+          testTag = "admin_tab_students",
+        ),
+        AdminRoleNavItem(
+          index = 3,
+          label = "Sync",
+          railLabel = "Logs & Sync",
+          selectedIcon = Icons.Filled.History,
+          unselectedIcon = Icons.Outlined.History,
+          contentDescription = "Logs, Sheets & Updates",
+          testTag = "admin_tab_sheet_sync",
+        ),
+        AdminRoleNavItem(
+          index = 4,
+          label = "MCQs",
+          railLabel = "MCQ Bank",
+          selectedIcon = Icons.Filled.Quiz,
+          unselectedIcon = Icons.Outlined.Quiz,
+          contentDescription = "MCQ Exam Question Bank",
+          testTag = "admin_tab_exams_staff",
+        ),
+        AdminRoleNavItem(
+          index = 5,
+          label = "Analytics",
+          railLabel = "Analytics",
+          selectedIcon = Icons.Filled.Analytics,
+          unselectedIcon = Icons.Outlined.Analytics,
+          contentDescription = "Analytics & Data Charts",
+          testTag = "admin_tab_analytics_charts",
+        ),
+      )
+    }
+  }
+
+  val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+  val drawerScope = rememberCoroutineScope()
+  val questionsCount = (testQuestionsState as? UiState.Success)?.data?.size ?: 0
+  val staffCount = (staffState as? UiState.Success)?.data?.size ?: 0
+
+  BackHandler(enabled = drawerState.isOpen) {
+    drawerScope.launch { drawerState.close() }
+  }
+
+  val closeAndRun: (() -> Unit) -> Unit = { action ->
+    drawerScope.launch {
+      drawerState.close()
+      action()
+    }
+  }
+
+  val sidebarCategories = remember(
+    isSuperAdmin,
+    selectedTab,
+    courses.size,
+    students.size,
+    questionsCount,
+    staffCount,
+    tokens,
+  ) {
+    if (isSuperAdmin) {
+      listOf(
+        PortalDrawerCategory(
+          title = "Overview",
+          accentColor = tokens.primaryAccent,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_home",
+              label = "Dashboard",
+              icon = Icons.Filled.Home,
+              selected = selectedTab == 0,
+              accentColor = tokens.primaryAccent,
+              testTag = "sidebar_item_dashboard",
+              onClick = { closeAndRun { selectedTab = 0 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_analytics",
+              label = "Analytics & Charts",
+              icon = Icons.Filled.Analytics,
+              selected = selectedTab == 5,
+              accentColor = tokens.roseAccent,
+              testTag = "sidebar_item_analytics",
+              onClick = { closeAndRun { selectedTab = 5 } },
+            ),
+          ),
+        ),
+        PortalDrawerCategory(
+          title = "Academics",
+          accentColor = tokens.tealAccent,
+          items = buildList {
+            add(
+              PortalDrawerEntry(
+                id = "sb_courses",
+                label = "Courses & Drive",
+                icon = Icons.Filled.MenuBook,
+                selected = selectedTab == 1,
+                badgeText = "${courses.size}",
+                testTag = "sidebar_item_courses",
+                onClick = { closeAndRun { selectedTab = 1 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
+                id = "sb_mcqs",
+                label = "MCQ Exam Bank",
+                icon = Icons.Filled.Quiz,
+                selected = selectedTab == 4,
+                badgeText = "$questionsCount",
+                testTag = "sidebar_item_exams",
+                onClick = { closeAndRun { selectedTab = 4 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
+                id = "sb_create_course",
+                label = "Create Course",
+                icon = Icons.Filled.Add,
+                testTag = "sidebar_item_create_course",
+                onClick = { closeAndRun { showCreateCourseDialog = true } },
+              )
+            )
+            if (courses.isNotEmpty()) {
+              add(
+                PortalDrawerEntry(
+                  id = "sb_bulk_mcq",
+                  label = "Bulk Upload MCQs",
+                  icon = Icons.Filled.UploadFile,
+                  testTag = "sidebar_item_bulk_mcq",
+                  onClick = { closeAndRun { showBulkUploadDialog = true } },
+                )
+              )
+            }
+          },
+        ),
+        PortalDrawerCategory(
+          title = "People",
+          accentColor = tokens.successText,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_students",
+              label = "Students & Licenses",
+              icon = Icons.Filled.School,
+              selected = selectedTab == 2,
+              badgeText = "${students.size}",
+              testTag = "sidebar_item_students",
+              onClick = { closeAndRun { selectedTab = 2 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_enroll_student",
+              label = "Enroll Student",
+              icon = Icons.Filled.PersonAdd,
+              testTag = "sidebar_item_enroll_student",
+              onClick = { closeAndRun { showAddStudentDialog = true } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_staff",
+              label = "Staff Team",
+              icon = Icons.Filled.Badge,
+              badgeText = "$staffCount",
+              testTag = "sidebar_item_staff",
+              onClick = { closeAndRun { selectedTab = 4 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_add_staff",
+              label = "Add Staff Member",
+              icon = Icons.Filled.Add,
+              testTag = "sidebar_item_add_staff",
+              onClick = { closeAndRun { showAddStaffDialog = true } },
+            ),
+          ),
+        ),
+        PortalDrawerCategory(
+          title = "Operations & Sync",
+          accentColor = tokens.amberAccent,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_sync",
+              label = "Logs, Sheets & Updates",
+              icon = Icons.Filled.History,
+              selected = selectedTab == 3,
+              testTag = "sidebar_item_sync",
+              onClick = { closeAndRun { selectedTab = 3 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_launch_update",
+              label = "Launch App Update",
+              icon = Icons.Filled.RocketLaunch,
+              testTag = "sidebar_item_launch_update",
+              onClick = { closeAndRun { showLaunchUpdateDialog = true } },
+            ),
+          ),
+        ),
+        PortalDrawerCategory(
+          title = "Account",
+          accentColor = tokens.dangerText,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_signout",
+              label = "Sign Out",
+              icon = Icons.AutoMirrored.Filled.Logout,
+              isDanger = true,
+              testTag = "sidebar_item_sign_out",
+              onClick = { closeAndRun { onSignOut() } },
+            ),
+          ),
+        ),
+      )
+    } else {
+      listOf(
+        PortalDrawerCategory(
+          title = "Overview",
+          accentColor = tokens.primaryAccent,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_home",
+              label = "Dashboard",
+              icon = Icons.Filled.Home,
+              selected = selectedTab == 0,
+              accentColor = tokens.primaryAccent,
+              testTag = "sidebar_item_dashboard",
+              onClick = { closeAndRun { selectedTab = 0 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_analytics",
+              label = "Analytics & Charts",
+              icon = Icons.Filled.Analytics,
+              selected = selectedTab == 5,
+              accentColor = tokens.roseAccent,
+              testTag = "sidebar_item_analytics",
+              onClick = { closeAndRun { selectedTab = 5 } },
+            ),
+          ),
+        ),
+        PortalDrawerCategory(
+          title = "Academics",
+          accentColor = tokens.tealAccent,
+          items = buildList {
+            add(
+              PortalDrawerEntry(
+                id = "sb_notes",
+                label = "Course Notes & PDFs",
+                icon = Icons.Filled.MenuBook,
+                selected = selectedTab == 1,
+                badgeText = "${courses.size}",
+                testTag = "sidebar_item_courses",
+                onClick = { closeAndRun { selectedTab = 1 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
+                id = "sb_mcqs",
+                label = "MCQ Exam Bank",
+                icon = Icons.Filled.Quiz,
+                selected = selectedTab == 4,
+                badgeText = "$questionsCount",
+                testTag = "sidebar_item_exams",
+                onClick = { closeAndRun { selectedTab = 4 } },
+              )
+            )
+            if (courses.isNotEmpty()) {
+              add(
+                PortalDrawerEntry(
+                  id = "sb_add_mcq",
+                  label = "Add MCQ Question",
+                  icon = Icons.Filled.Add,
+                  testTag = "sidebar_item_add_mcq",
+                  onClick = { closeAndRun { showAddQuestionDialog = true } },
+                )
+              )
+              add(
+                PortalDrawerEntry(
+                  id = "sb_bulk_mcq",
+                  label = "Bulk Upload MCQs",
+                  icon = Icons.Filled.UploadFile,
+                  testTag = "sidebar_item_bulk_mcq",
+                  onClick = { closeAndRun { showBulkUploadDialog = true } },
+                )
+              )
+            }
+          },
+        ),
+        PortalDrawerCategory(
+          title = "Students & Sync",
+          accentColor = tokens.successText,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_students",
+              label = "Student Exam Access",
+              icon = Icons.Filled.School,
+              selected = selectedTab == 2,
+              badgeText = "${students.size}",
+              testTag = "sidebar_item_students",
+              onClick = { closeAndRun { selectedTab = 2 } },
+            ),
+            PortalDrawerEntry(
+              id = "sb_sync",
+              label = "Logs, Sheets & Updates",
+              icon = Icons.Filled.History,
+              selected = selectedTab == 3,
+              accentColor = tokens.amberAccent,
+              testTag = "sidebar_item_sync",
+              onClick = { closeAndRun { selectedTab = 3 } },
+            ),
+          ),
+        ),
+        PortalDrawerCategory(
+          title = "Account",
+          accentColor = tokens.dangerText,
+          items = listOf(
+            PortalDrawerEntry(
+              id = "sb_signout",
+              label = "Sign Out",
+              icon = Icons.AutoMirrored.Filled.Logout,
+              isDanger = true,
+              testTag = "sidebar_item_sign_out",
+              onClick = { closeAndRun { onSignOut() } },
+            ),
+          ),
+        ),
+      )
+    }
+  }
 
   AuroraBackground {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-      val isExpanded = maxWidth >= 640.dp
+    ProvidePortalLayoutMetrics(modifier = Modifier.fillMaxSize()) { metrics ->
+      val isExpanded = metrics.useNavigationRail
 
+      ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = selectedCourse == null,
+        drawerContent = {
+          PortalCategorizedDrawerSheet(
+            userName = profile.displayName,
+            userEmail = profile.email,
+            roleLabel = if (isSuperAdmin) "Super Admin" else "Staff Faculty",
+            categories = sidebarCategories,
+          )
+        },
+      ) {
       Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-          TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-              containerColor = tokens.glassSurfaceElevated,
-              scrolledContainerColor = tokens.glassSurfaceElevated,
-              titleContentColor = MaterialTheme.colorScheme.onSurface,
-              navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-              actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-            title = {
-              Column {
-                Text(
-                  text = selectedCourse?.title ?: if (isSuperAdmin) "Super Admin Console" else "Staff Portal",
-                  style = MaterialTheme.typography.titleLarge,
-                )
-                Text(
-                  text = selectedCourse?.let { "${it.code} • ${it.category} • Study Notes" }
-                    ?: "${profile.displayName} • ${profile.parsedRole.displayLabel}",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            },
-            navigationIcon = {
-              if (selectedCourse != null) {
-                IconButton(onClick = { viewModel.selectCourse(null) }) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to courses",
+          Column(modifier = Modifier.fillMaxWidth()) {
+            TopAppBar(
+              colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = tokens.glassSurfaceElevated,
+                scrolledContainerColor = tokens.glassSurfaceElevated,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+              ),
+              title = {
+                Column {
+                  Text(
+                    text = selectedCourse?.title ?: when (selectedTab) {
+                      5 -> "Analytics"
+                      else -> if (isSuperAdmin) "Super Admin" else "Staff Portal"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = selectedCourse?.let { "${it.code} • ${it.category}" }
+                      ?: profile.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
-              }
-            },
-            actions = {
-              ThemeToggleButton(
-                themePreference = themePreference,
-                onCycleTheme = onCycleTheme,
-              )
-              Spacer(Modifier.width(4.dp))
-              IconButton(
-                onClick = onSignOut,
-                modifier = Modifier.testTag("admin_sign_out_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.Logout,
-                  contentDescription = stringResource(R.string.sign_out),
+              },
+              navigationIcon = {
+                if (selectedCourse != null) {
+                  IconButton(onClick = { viewModel.selectCourse(null) }) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                      contentDescription = "Back to courses",
+                    )
+                  }
+                } else {
+                  IconButton(
+                    onClick = { drawerScope.launch { drawerState.open() } },
+                    modifier = Modifier.testTag("portal_drawer_menu_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Menu,
+                      contentDescription = "Open navigation sidebar",
+                    )
+                  }
+                }
+              },
+              actions = {
+                if (!isExpanded && selectedCourse == null) {
+                  val isAnalyticsActive = selectedTab == 5
+                  IconButton(
+                    onClick = { selectedTab = 5 },
+                    modifier = Modifier.testTag("admin_tab_analytics_charts"),
+                  ) {
+                    Icon(
+                      imageVector = if (isAnalyticsActive) Icons.Filled.Analytics else Icons.Outlined.Analytics,
+                      contentDescription = "Analytics & Data Charts",
+                      tint = if (isAnalyticsActive) tokens.roseAccent else tokens.tealAccent,
+                    )
+                  }
+                  val isSyncActive = selectedTab == 3
+                  IconButton(
+                    onClick = { selectedTab = 3 },
+                    modifier = Modifier.testTag("admin_tab_sheet_sync"),
+                  ) {
+                    Icon(
+                      imageVector = if (isSyncActive) Icons.Filled.History else Icons.Outlined.History,
+                      contentDescription = "Logs, Sheets & Updates",
+                      tint = if (isSyncActive) tokens.amberAccent else MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
+                }
+                ThemeToggleButton(
+                  themePreference = themePreference,
+                  onCycleTheme = onCycleTheme,
                 )
-              }
-            },
-          )
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                  onClick = onSignOut,
+                  modifier = Modifier.testTag("admin_sign_out_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = stringResource(R.string.sign_out),
+                  )
+                }
+              },
+            )
+            HorizontalDivider(thickness = 1.dp, color = tokens.glassBorder)
+          }
         },
         floatingActionButton = {
+          // On compact phones, the Center FAB in PortalCurvedBottomNavBar handles primary actions.
+          // Show the corner FAB only inside Course Materials detail or on Expanded (NavigationRail) screens.
           when {
             isSuperAdmin && selectedCourse != null -> {
               FloatingActionButton(
                 onClick = { showUploadMaterialDialog = true },
-                modifier = Modifier
-                  .bounceClick()
-                  .testTag("upload_material_fab"),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("upload_material_fab"),
               ) {
                 Icon(Icons.Filled.CloudUpload, contentDescription = "Upload material to Google Drive")
               }
             }
-            isSuperAdmin && selectedTab == 1 -> {
+            isExpanded && isSuperAdmin && selectedTab == 1 -> {
               FloatingActionButton(
                 onClick = { showCreateCourseDialog = true },
-                modifier = Modifier
-                  .bounceClick()
-                  .testTag("add_course_fab"),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("add_course_fab"),
               ) {
                 Icon(Icons.Filled.Add, contentDescription = "Create new course")
               }
             }
-            isSuperAdmin && selectedTab == 2 -> {
+            isExpanded && isSuperAdmin && selectedTab == 2 -> {
               FloatingActionButton(
                 onClick = { showAddStudentDialog = true },
-                modifier = Modifier
-                  .bounceClick()
-                  .testTag("add_student_fab"),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("add_student_fab"),
               ) {
                 Icon(Icons.Filled.Add, contentDescription = "Add new student")
               }
             }
-            selectedTab == 4 && selectedCourse == null && courses.isNotEmpty() -> {
+            isExpanded && selectedTab == 4 && selectedCourse == null && courses.isNotEmpty() -> {
               FloatingActionButton(
                 onClick = { showAddQuestionDialog = true },
-                modifier = Modifier
-                  .bounceClick()
-                  .testTag("add_question_fab"),
+                shape = RoundedCornerShape(16.dp),
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("add_question_fab"),
               ) {
                 Icon(Icons.Filled.Add, contentDescription = "Add MCQ test question")
               }
@@ -684,49 +1479,55 @@ fun AdminPortalScreen(
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
-            val dockColors = portalDockItemColors()
-            PortalFloatingDock {
-              NavigationBarItem(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                icon = { Icon(Icons.Filled.Analytics, contentDescription = "Results & Analytics") },
-                label = { Text("Results", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("admin_tab_analytics"),
+            val dockNavItems = roleNavItems
+              .filter { it.index != 3 && it.index != 5 }
+              .map { nav ->
+                PortalCurvedNavItem(
+                  index = nav.index,
+                  label = nav.label,
+                  selectedIcon = nav.selectedIcon,
+                  unselectedIcon = nav.unselectedIcon,
+                  contentDescription = nav.contentDescription,
+                  testTag = nav.testTag,
+                )
+              }
+            val centerAction = when {
+              isSuperAdmin && selectedTab == 1 -> CenterDockAction(
+                icon = Icons.Filled.Add,
+                contentDescription = "Create new course",
+                testTag = "add_course_fab",
+                onClick = { showCreateCourseDialog = true },
               )
-              NavigationBarItem(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                icon = { Icon(Icons.Filled.MenuBook, contentDescription = "Courses") },
-                label = { Text("Courses", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("admin_tab_courses"),
+              isSuperAdmin && selectedTab == 2 -> CenterDockAction(
+                icon = Icons.Filled.PersonAdd,
+                contentDescription = "Add new student",
+                testTag = "add_student_fab",
+                onClick = { showAddStudentDialog = true },
               )
-              NavigationBarItem(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                icon = { Icon(Icons.Filled.School, contentDescription = "Students") },
-                label = { Text("Students", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("admin_tab_students"),
+              selectedTab == 4 && courses.isNotEmpty() -> CenterDockAction(
+                icon = Icons.Filled.Add,
+                contentDescription = "Add MCQ test question",
+                testTag = "add_question_fab",
+                onClick = { showAddQuestionDialog = true },
               )
-              NavigationBarItem(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
-                icon = { Icon(Icons.Filled.History, contentDescription = "Logs & Sync") },
-                label = { Text("Logs", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("admin_tab_sheet_sync"),
-              )
-              NavigationBarItem(
-                selected = selectedTab == 4,
-                onClick = { selectedTab = 4 },
-                icon = { Icon(Icons.Filled.Quiz, contentDescription = fourthTabLabel) },
-                label = { Text(if (isSuperAdmin) "Exams" else "Exams", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                colors = dockColors,
-                modifier = Modifier.testTag("admin_tab_exams_staff"),
+              else -> CenterDockAction(
+                icon = Icons.Filled.Add,
+                contentDescription = if (isSuperAdmin) "Quick Actions" else "Faculty Quick Actions",
+                testTag = "admin_center_fab",
+                onClick = { showQuickActionsSheet = true },
               )
             }
+            PortalCurvedBottomNavBar(
+              leftItems = dockNavItems.take(2),
+              rightItems = dockNavItems.drop(2),
+              selectedIndex = selectedTab,
+              onSelect = { selectedTab = it },
+              centerIcon = centerAction.icon,
+              centerContentDescription = centerAction.contentDescription,
+              centerTag = centerAction.testTag,
+              onCenterClick = centerAction.onClick,
+              centerSelected = showQuickActionsSheet,
+            )
           }
         },
       ) { innerPadding ->
@@ -741,36 +1542,36 @@ fun AdminPortalScreen(
               contentColor = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.fillMaxHeight(),
             ) {
-              NavigationRailItem(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                icon = { Icon(Icons.Filled.Analytics, contentDescription = "Results & Analytics") },
-                label = { Text("Results") },
-              )
-              NavigationRailItem(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                icon = { Icon(Icons.Filled.MenuBook, contentDescription = "Courses") },
-                label = { Text("Courses") },
-              )
-              NavigationRailItem(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                icon = { Icon(Icons.Filled.School, contentDescription = "Students") },
-                label = { Text("Students") },
-              )
-              NavigationRailItem(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
-                icon = { Icon(Icons.Filled.History, contentDescription = "Logs & Sync") },
-                label = { Text("Logs & Sync") },
-              )
-              NavigationRailItem(
-                selected = selectedTab == 4,
-                onClick = { selectedTab = 4 },
-                icon = { Icon(Icons.Filled.Quiz, contentDescription = fourthTabLabel) },
-                label = { Text(fourthTabLabel) },
-              )
+              Column(
+                modifier = Modifier
+                  .fillMaxHeight()
+                  .verticalScroll(rememberScrollState())
+                  .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                roleNavItems.forEach { navItem ->
+                  val isSelected = selectedTab == navItem.index
+                  NavigationRailItem(
+                    selected = isSelected,
+                    onClick = { selectedTab = navItem.index },
+                    icon = {
+                      Icon(
+                        imageVector = if (isSelected) navItem.selectedIcon else navItem.unselectedIcon,
+                        contentDescription = navItem.contentDescription,
+                      )
+                    },
+                    label = {
+                      Text(
+                        text = navItem.railLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    modifier = Modifier.testTag(navItem.testTag),
+                  )
+                }
+              }
             }
           }
 
@@ -830,12 +1631,12 @@ fun AdminPortalScreen(
                 }
               }
 
-              if (isStaffUpdateAvailable && appUpdateRelease != null) {
+              if (isUpdateAvailable && appUpdateRelease != null) {
                 val activeRelease = appUpdateRelease!!
                 AppUpdateNotificationBanner(
                   release = activeRelease,
                   currentVersionName = BuildConfig.VERSION_NAME,
-                  onInstallClick = { openAppUpdateLink(context, activeRelease.downloadUrl) },
+                  onInstallClick = { showStaffUpdateDialog = true },
                   onDetailsClick = { showStaffUpdateDialog = true },
                 )
               }
@@ -866,15 +1667,30 @@ fun AdminPortalScreen(
                       students = students,
                       courses = courses,
                       testResultsState = testResultsState,
+                      activityLogsState = logsState,
                       onGrantReexamForStudent = { student ->
                         bulkReexamStudents = listOf(student)
                       },
+                      onNavigateToTab = { selectedTab = it },
+                      onOpenCreateCourse = { showCreateCourseDialog = true },
+                      onOpenAddStudent = { showAddStudentDialog = true },
+                      onOpenAddQuestion = { showAddQuestionDialog = true },
+                      onOpenBulkUploadMcqs = { showBulkUploadDialog = true },
+                      onOpenLaunchUpdate = { showLaunchUpdateDialog = true },
+                    )
+                    5 -> AdminAnalyticsChartsTab(
+                      isSuperAdmin = isSuperAdmin,
+                      students = students,
+                      courses = courses,
+                      testResultsState = testResultsState,
+                      activityLogsState = logsState,
                     )
                     1 -> AdminCoursesTab(
                       isSuperAdmin = isSuperAdmin,
                       coursesState = coursesState,
                       onCourseClick = { viewModel.selectCourse(it.id) },
                       onDeleteCourse = { confirmDeleteCourse = it },
+                      onCreateCourseClick = { showCreateCourseDialog = true },
                     )
                     2 -> AdminStudentsTab(
                       isSuperAdmin = isSuperAdmin,
@@ -925,7 +1741,45 @@ fun AdminPortalScreen(
                       currentVersionName = BuildConfig.VERSION_NAME,
                       onLaunchAppUpdateClick = { showLaunchUpdateDialog = true },
                       onToggleAppUpdateActive = { active -> viewModel.toggleAppUpdateActive(active) },
-                      onInstallAppUpdate = { url -> openAppUpdateLink(context, url) },
+                      onInstallAppUpdate = { _ ->
+                        if (isUpdateAvailable) {
+                          showStaffUpdateDialog = true
+                        } else {
+                          showPreviewUpdateDialog = true
+                        }
+                      },
+                      onCheckAppUpdates = {
+                        viewModel.checkForAppUpdates(
+                          currentVersionCode = BuildConfig.VERSION_CODE,
+                          currentVersionName = BuildConfig.VERSION_NAME,
+                          context = context,
+                          onUpdateFound = { release ->
+                            AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                            showStaffUpdateDialog = true
+                          },
+                        )
+                      },
+                      onPreviewUpdateAlert = {
+                        appUpdateRelease?.let { release ->
+                          AppUpdateNotificationHelper.notifyUpdateAvailable(context, release, force = true)
+                          showPreviewUpdateDialog = true
+                        }
+                      },
+                      githubRepoSlug = githubRepoSlug,
+                      githubReleaseState = githubReleaseState,
+                      onSyncGitHubRepo = { repoInput ->
+                        viewModel.syncGitHubReleases(context, repoInput)
+                      },
+                      onBroadcastGitHubRelease = { ghRelease ->
+                        prefilledGitHubRelease = ghRelease
+                        showLaunchUpdateDialog = true
+                      },
+                      onInstallGitHubRelease = { ghRelease ->
+                        githubDirectInstallRelease = ghRelease
+                      },
+                      onWorkflowCommandCopied = { message ->
+                        viewModel.postFeedback(message)
+                      },
                     )
                     else -> AdminExamsAndStaffTab(
                       isSuperAdmin = isSuperAdmin,
@@ -937,6 +1791,11 @@ fun AdminPortalScreen(
                       onDeleteStaff = { staff -> viewModel.deleteStaffMember(staff.id) },
                       onAddQuestionClick = { showAddQuestionDialog = true },
                       onBulkUploadQuestionsClick = { showBulkUploadDialog = true },
+                      onEditQuestion = { question -> editingQuestion = question },
+                      onDuplicateQuestion = { question -> duplicatingQuestion = question },
+                      onExportMcqBank = { questionsToExport, courseLabel ->
+                        PortalExportHelper.exportMcqBankCsvAndShare(context, questionsToExport, courseLabel)
+                      },
                       onDeleteQuestion = { question -> confirmDeleteQuestion = question },
                       onSelectFinalQuestionsClick = { showSelectFinalQuestionsDialog = true },
                       onToggleQuestionFinal = { question, includeInFinal ->
@@ -959,6 +1818,7 @@ fun AdminPortalScreen(
           }
         }
       }
+      }
     }
   }
 }
@@ -969,8 +1829,11 @@ internal fun AdminCoursesTab(
   coursesState: UiState<List<Course>>,
   onCourseClick: (Course) -> Unit,
   onDeleteCourse: (Course) -> Unit,
+  onCreateCourseClick: () -> Unit = {},
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var selectedCategory by remember { mutableStateOf("All") }
+  var courseSearch by remember { mutableStateOf("") }
 
   val courses = (coursesState as? UiState.Success)?.data.orEmpty()
   val categories = remember(courses) {
@@ -980,70 +1843,77 @@ internal fun AdminCoursesTab(
     if (selectedCategory !in categories) selectedCategory = "All"
   }
 
-  val groupedByCategory = remember(courses, selectedCategory) {
+  val categoryCounts = remember(courses) {
+    courses.groupingBy { it.category.trim().ifBlank { "General" } }.eachCount()
+  }
+  val categoryTabs = remember(categories, courses.size, categoryCounts) {
+    categories.map { cat ->
+      val count = if (cat == "All") courses.size else (categoryCounts[cat] ?: 0)
+      PortalCategoryTabItem(
+        key = cat,
+        label = cat,
+        icon = if (cat == "All") Icons.Filled.Dashboard else Icons.Filled.MenuBook,
+        badgeCount = count,
+      )
+    }
+  }
+
+  val q = courseSearch.trim().lowercase()
+  val groupedByCategory = remember(courses, selectedCategory, q) {
     courses
       .filter { course ->
-        selectedCategory == "All" ||
+        val matchesCat = selectedCategory == "All" ||
           course.category.trim().ifBlank { "General" }.equals(selectedCategory, ignoreCase = true)
+        val matchesSearch = q.isBlank() ||
+          course.title.lowercase().contains(q) ||
+          course.code.lowercase().contains(q) ||
+          course.category.lowercase().contains(q) ||
+          course.instructor.lowercase().contains(q)
+        matchesCat && matchesSearch
       }
       .groupBy { it.category.trim().ifBlank { "General" } }
       .toSortedMap(String.CASE_INSENSITIVE_ORDER)
   }
 
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_courses_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    item {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          text = if (isSuperAdmin) "Courses & Drive Library" else "Institute Courses & Notes",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-        )
-        Text(
-          text = if (isSuperAdmin) {
-            "Organized category-wise. Tap a course to manage Drive folders & upload up to 250 MB files."
-          } else {
-            "Organized category-wise. Tap any course to read uploaded PDF, PPT, or DOCX notes in full screen."
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+    if (courses.isNotEmpty()) {
+      item {
+        OutlinedTextField(
+          value = courseSearch,
+          onValueChange = { courseSearch = it },
+          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+          label = { Text("Search courses by title, code, or category") },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_course_search_input"),
         )
       }
     }
 
-    if (categories.size > 2) {
+    if (categories.size >= 2) {
       item {
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        PortalCategoryTabStrip(
+          tabs = categoryTabs,
+          selectedKey = selectedCategory,
+          onSelect = { selectedCategory = it },
           modifier = Modifier.testTag("admin_course_category_chips"),
-        ) {
-          items(categories) { category ->
-            FilterChip(
-              selected = selectedCategory == category,
-              onClick = { selectedCategory = category },
-              label = { Text(category) },
-            )
-          }
-        }
+        )
       }
     }
 
     when (coursesState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          CourseListSkeleton(count = 3)
         }
       }
       is UiState.Error -> {
@@ -1052,13 +1922,23 @@ internal fun AdminCoursesTab(
       is UiState.Success -> {
         if (courses.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
                 text = if (isSuperAdmin) {
-                  "No courses created yet. Tap '+' to create your first course."
+                  "No courses created yet. Tap 'Create New Course' or '+' to add your first course."
                 } else {
                   "No courses created yet. Ask the Super Admin to create a course first."
                 },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(20.dp),
+              )
+            }
+          }
+        } else if (groupedByCategory.isEmpty()) {
+          item {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+              Text(
+                text = "No courses match \"$courseSearch\" in $selectedCategory.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(20.dp),
               )
@@ -1076,13 +1956,12 @@ internal fun AdminCoursesTab(
                 modifier = Modifier.testTag("admin_course_${course.id}"),
                 trailingContent = if (isSuperAdmin) {
                   {
-                    IconButton(onClick = { onDeleteCourse(course) }) {
-                      Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete course ${course.title}",
-                        tint = MaterialTheme.colorScheme.error,
-                      )
-                    }
+                    PortalActionIconPill(
+                      icon = Icons.Filled.DeleteOutline,
+                      contentDescription = "Delete course ${course.title}",
+                      onClick = { onDeleteCourse(course) },
+                      tint = MaterialTheme.colorScheme.error,
+                    )
                   }
                 } else {
                   null
@@ -1106,53 +1985,61 @@ private fun AdminCourseMaterialsView(
   onDeleteMaterial: (CourseMaterial) -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
+  var selectedFolderTab by remember(course.id) { mutableStateOf("ALL") }
+
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .testTag("admin_materials_lazy_list"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = metrics.listContentPadding(hasFab = isSuperAdmin),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
-      GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        elevated = true,
+      GradientHeroBannerCard(
         accentColor = tokens.primaryAccent,
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
             text = "${course.code} • ${course.category} • ${course.enrolledEmails.size} enrolled students",
             style = MaterialTheme.typography.labelSmall,
-            color = tokens.primaryAccent,
+            color = Color.White.copy(alpha = 0.88f),
             fontWeight = FontWeight.Bold,
           )
           Text(
             text = course.title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
+            color = Color.White,
           )
           Text(
             text = "Question Bank: ${course.practiceQuestionCount} Practice • ${course.finalQuestionCount} Final Exam",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.White.copy(alpha = 0.86f),
           )
           if (isSuperAdmin) {
-            Button(
+            Surface(
               onClick = onUploadClick,
-              modifier = Modifier
-                .bounceClick()
-                .testTag("course_upload_material_button"),
+              shape = RoundedCornerShape(12.dp),
+              color = Color.White,
+              contentColor = tokens.primaryButtonBg,
+              modifier = Modifier.testTag("course_upload_material_button"),
             ) {
-              Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Upload Notes to Drive (Up to 250 MB)")
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                  text = "Upload Notes (Max 250 MB)",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
             }
-          } else {
-            Text(
-              text = "Tap any note below to read it full-screen with zoom controls.",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
           }
         }
       }
@@ -1161,14 +2048,7 @@ private fun AdminCourseMaterialsView(
     when (materialsState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          MaterialListSkeleton(count = 4)
         }
       }
       is UiState.Error -> {
@@ -1178,7 +2058,7 @@ private fun AdminCourseMaterialsView(
         val materials = materialsState.data
         if (materials.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
                 text = "No study materials uploaded to this course yet.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1190,7 +2070,27 @@ private fun AdminCourseMaterialsView(
           val groupedFolders = materials.groupBy {
             it.folderPathLabel().ifBlank { "Course Root" }
           }
-          groupedFolders.forEach { (folderLabel, folderMaterials) ->
+          if (groupedFolders.size > 1) {
+            val folderTabs = listOf(
+              PortalCategoryTabItem("ALL", "All Folders", Icons.Filled.Folder, badgeCount = materials.size)
+            ) + groupedFolders.map { (folderLabel, list) ->
+              PortalCategoryTabItem(folderLabel, folderLabel, Icons.Filled.Folder, badgeCount = list.size)
+            }
+            item {
+              PortalCategoryTabStrip(
+                tabs = folderTabs,
+                selectedKey = if (selectedFolderTab in groupedFolders.keys) selectedFolderTab else "ALL",
+                onSelect = { selectedFolderTab = it },
+                modifier = Modifier.testTag("admin_material_folder_tabs"),
+              )
+            }
+          }
+          val visibleFolders = if (selectedFolderTab == "ALL" || selectedFolderTab !in groupedFolders.keys) {
+            groupedFolders
+          } else {
+            groupedFolders.filterKeys { it == selectedFolderTab }
+          }
+          visibleFolders.forEach { (folderLabel, folderMaterials) ->
             item(key = "admin_folder_$folderLabel") {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1248,15 +2148,19 @@ private fun AdminStudentsTab(
   onDeactivateStudent: (StudentRecord) -> Unit,
   onDeleteStudent: (StudentRecord) -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var searchQuery by remember { mutableStateOf("") }
   var filterIndex by remember { mutableIntStateOf(0) }
   var reexamSelectionMode by remember { mutableStateOf(false) }
   var selectedReexamIds by remember { mutableStateOf<Set<String>>(emptySet()) }
   val courseLookup = remember(courses) { courses.associateBy { it.id } }
 
+  val metrics = currentPortalLayoutMetrics()
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(16.dp),
+    modifier = Modifier
+      .fillMaxSize()
+      .imePadding(),
+    contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
@@ -1271,12 +2175,16 @@ private fun AdminStudentsTab(
             .fillMaxWidth()
             .testTag("student_search_input"),
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          listOf("All", "Active", "Low Score", "Expired / Inactive").forEachIndexed { index, label ->
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          listOf("All", "Active", "Expiring ≤14d", "Low Score", "Expired / Inactive").forEachIndexed { index, label ->
             FilterChip(
               selected = filterIndex == index,
               onClick = { filterIndex = index },
               label = { Text(label) },
+              modifier = Modifier.testTag("student_filter_chip_$index"),
             )
           }
         }
@@ -1329,14 +2237,7 @@ private fun AdminStudentsTab(
     when (studentsState) {
       UiState.Loading -> {
         item {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
+          StudentListSkeleton(count = 3)
         }
       }
       is UiState.Error -> {
@@ -1351,10 +2252,12 @@ private fun AdminStudentsTab(
             student.email.lowercase().contains(query) ||
             student.enrollmentNumber.lowercase().contains(query)
           val expiredOrInactive = !student.active || student.isLicenseExpired(now)
+          val expiringSoon = student.active && !student.isLicenseExpired(now) && student.daysRemaining(now) <= 14
           val matchesFilter = when (filterIndex) {
             1 -> !expiredOrInactive
-            2 -> lowestFailedScoreByStudentId.containsKey(student.id)
-            3 -> expiredOrInactive
+            2 -> expiringSoon
+            3 -> lowestFailedScoreByStudentId.containsKey(student.id)
+            4 -> expiredOrInactive
             else -> true
           }
           matchesQuery && matchesFilter
@@ -1362,7 +2265,7 @@ private fun AdminStudentsTab(
 
         if (filtered.isEmpty()) {
           item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
                 text = "No matching students found.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1371,6 +2274,14 @@ private fun AdminStudentsTab(
             }
           }
         } else {
+          item {
+            Text(
+              text = "Showing ${filtered.size} of ${studentsState.data.size} Student(s)",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           items(filtered, key = { it.id }) { student ->
             val tokens = LocalPortalGlassTokens.current
             val lowestScore = lowestFailedScoreByStudentId[student.id]
@@ -1380,7 +2291,7 @@ private fun AdminStudentsTab(
               else -> tokens.successText
             }
 
-            GlassCard(
+            AccentRailCard(
               accentColor = cardAccent,
               modifier = Modifier
                 .fillMaxWidth()
@@ -1402,7 +2313,7 @@ private fun AdminStudentsTab(
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(16.dp),
+                  .padding(metrics.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Row(
@@ -1423,28 +2334,59 @@ private fun AdminStudentsTab(
                     )
                     Spacer(Modifier.width(4.dp))
                   }
-                  InitialsMonogram(name = student.fullName, size = 46.dp)
-                  Spacer(Modifier.width(12.dp))
+                  InitialsMonogram(
+                    name = student.fullName,
+                    size = if (metrics.isVeryCompactWidth) 40.dp else 46.dp,
+                  )
+                  Spacer(Modifier.width(10.dp))
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = student.fullName,
                       style = MaterialTheme.typography.titleMedium,
                       fontWeight = FontWeight.Bold,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                       text = "${student.enrollmentNumber} • ${student.batchName.ifBlank { "General" }}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                       text = student.email,
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
-                  Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  if (!metrics.preferWrappedHeaders) {
+                    Spacer(Modifier.width(8.dp))
+                    Column(
+                      horizontalAlignment = Alignment.End,
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      LicenseStatusBadge(student = student)
+                      if (lowestScore != null) {
+                        Surface(color = tokens.dangerBg, shape = RoundedCornerShape(6.dp)) {
+                          Text(
+                            text = "Low Score: $lowestScore%",
+                            color = tokens.dangerText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+                if (metrics.preferWrappedHeaders) {
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                   ) {
                     LicenseStatusBadge(student = student)
                     if (lowestScore != null) {
@@ -1513,10 +2455,10 @@ private fun AdminStudentsTab(
                       )
                     }
                     // Primary Toggle Button: 1 Time vs Multiple Times Practice Access
-                    Row(
+                    FlowRow(
                       modifier = Modifier.fillMaxWidth(),
-                      verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                       FilterChip(
                         selected = !student.practiceAllowMultiple,
@@ -1590,76 +2532,67 @@ private fun AdminStudentsTab(
                       )
                     }
 
-                    Text(
-                      text = "Auto-Validation Pass Threshold: >= ${student.passingScorePercent}%",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                      fontWeight = FontWeight.Medium,
-                    )
-                    OutlinedButton(
-                      onClick = { onConfigureTests(student) },
-                      enabled = student.active,
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .bounceClick(student.active)
-                        .testTag("configure_tests_${student.id}"),
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                      Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(16.dp))
-                      Spacer(Modifier.width(6.dp))
-                      Text("Set Max Question Qty, Time & Pass %")
+                      Text(
+                        text = "Pass >= ${student.passingScorePercent}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                      )
+                      DesignerSymbolButton(
+                        icon = Icons.Filled.Tune,
+                        contentDescription = "Configure exam limits, time & pass percentage for ${student.fullName}",
+                        onClick = { onConfigureTests(student) },
+                        enabled = student.active,
+                        accentColor = tokens.primaryAccent,
+                        filled = true,
+                        modifier = Modifier.testTag("configure_tests_${student.id}"),
+                      )
                     }
                   }
                 }
 
                 FlowRow(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   if (isSuperAdmin) {
-                    OutlinedButton(
+                    DesignerSymbolButton(
+                      icon = Icons.Filled.Edit,
+                      contentDescription = "Edit ${student.fullName}",
                       onClick = { onEditStudent(student) },
-                      modifier = Modifier
-                        .bounceClick()
-                        .testTag("edit_student_${student.id}"),
-                    ) {
-                      Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                      Spacer(Modifier.width(4.dp))
-                      Text("Edit")
-                    }
-                    OutlinedButton(
+                      accentColor = tokens.primaryAccent,
+                      modifier = Modifier.testTag("edit_student_${student.id}"),
+                    )
+                    DesignerSymbolButton(
+                      icon = Icons.Filled.CalendarMonth,
+                      contentDescription = "Extend license for ${student.fullName}",
                       onClick = { onExtendLicense(student) },
-                      modifier = Modifier
-                        .bounceClick()
-                        .testTag("extend_license_${student.id}"),
-                    ) {
-                      Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
-                      Spacer(Modifier.width(4.dp))
-                      Text("Extend")
-                    }
+                      accentColor = tokens.successText,
+                      modifier = Modifier.testTag("extend_license_${student.id}"),
+                    )
                   }
                   if (student.active) {
-                    OutlinedButton(
+                    DesignerSymbolButton(
+                      icon = Icons.Filled.Block,
+                      contentDescription = "Deactivate ${student.fullName}",
                       onClick = { onDeactivateStudent(student) },
-                      modifier = Modifier
-                        .bounceClick()
-                        .testTag("deactivate_student_${student.id}"),
-                    ) {
-                      Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                      Spacer(Modifier.width(4.dp))
-                      Text("Deactivate")
-                    }
+                      accentColor = tokens.warningText,
+                      modifier = Modifier.testTag("deactivate_student_${student.id}"),
+                    )
                   }
                   if (isSuperAdmin) {
-                    IconButton(
+                    DesignerSymbolButton(
+                      icon = Icons.Filled.DeleteOutline,
+                      contentDescription = "Delete ${student.fullName}",
                       onClick = { onDeleteStudent(student) },
+                      accentColor = MaterialTheme.colorScheme.error,
                       modifier = Modifier.testTag("delete_student_${student.id}"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete ${student.fullName}",
-                        tint = MaterialTheme.colorScheme.error,
-                      )
-                    }
+                    )
                   }
                 }
               }

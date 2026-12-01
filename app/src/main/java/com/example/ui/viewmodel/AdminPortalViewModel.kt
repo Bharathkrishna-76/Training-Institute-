@@ -21,8 +21,13 @@ import com.example.data.model.TestResult
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
 import com.example.data.repository.DriveAuthResult
+import com.example.data.repository.GitHubReleaseConfigStore
+import com.example.data.repository.GitHubReleaseFetchState
+import com.example.data.repository.GitHubReleaseInfo
+import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
 import com.example.data.repository.PortalRepository
+import com.example.ui.components.AppUpdateLinkNormalizer
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -131,21 +137,43 @@ class AdminPortalViewModel(
         initialValue = UiState.Loading,
       )
 
+  private val _manualAppUpdateOverride = MutableStateFlow<AppUpdateRelease?>(null)
+
   val appUpdateState: StateFlow<AppUpdateRelease?> =
-    portalRepository.observeAppUpdateRelease()
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        Log.w(TAG, "Error observing app update release", firestoreError ?: error)
-        emit(null)
+    combine(
+      portalRepository.observeAppUpdateRelease()
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          Log.w(TAG, "Error observing app update release", firestoreError ?: error)
+          emit(null)
+        },
+      _manualAppUpdateOverride,
+    ) { live, manual ->
+      when {
+        live != null && manual != null ->
+          if (manual.publishedAtMillis >= live.publishedAtMillis) manual else live
+        live != null -> live
+        else -> manual
       }
+    }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = null,
       )
+
+  init {
+    viewModelScope.launch {
+      portalRepository.fetchLatestAppUpdateFromServer().onSuccess { release ->
+        if (release != null) {
+          _manualAppUpdateOverride.value = release
+        }
+      }
+    }
+  }
 
   private val _selectedCourseId = MutableStateFlow<String?>(null)
   val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()
@@ -176,10 +204,100 @@ class AdminPortalViewModel(
   private val _syncedSheetInfo = MutableStateFlow<Pair<String?, Long?>>(null to null)
   val syncedSheetInfo: StateFlow<Pair<String?, Long?>> = _syncedSheetInfo.asStateFlow()
 
+  private val _githubRepoSlug = MutableStateFlow("")
+  val githubRepoSlug: StateFlow<String> = _githubRepoSlug.asStateFlow()
+
+  private val _githubReleaseState = MutableStateFlow<GitHubReleaseFetchState>(GitHubReleaseFetchState.Idle)
+  val githubReleaseState: StateFlow<GitHubReleaseFetchState> = _githubReleaseState.asStateFlow()
+
   private var pendingDriveAction: PendingDriveAction? = null
 
   fun refreshSyncedSheetInfo(context: Context) {
     _syncedSheetInfo.value = driveRepository.getLastSyncedSheetInfo(context)
+    val savedRepo = GitHubReleaseConfigStore.loadRepoSlug(context)
+    val inferredRepo = savedRepo.ifBlank {
+      AppUpdateLinkNormalizer.extractGitHubRepoSlug(appUpdateState.value?.downloadUrl.orEmpty()).orEmpty()
+    }
+    if (inferredRepo.isNotBlank()) {
+      _githubRepoSlug.value = inferredRepo
+    }
+  }
+
+  fun syncGitHubReleases(context: Context, rawRepoInput: String) {
+    val slug = GitHubReleasesClient.parseRepoSlug(rawRepoInput)
+    if (slug == null) {
+      val msg = "Enter a valid GitHub repo (e.g. username/repo-name or https://github.com/owner/repo)."
+      _githubReleaseState.value = GitHubReleaseFetchState.Error(msg)
+      _actionState.value = AdminActionState.Feedback(msg, isError = true)
+      return
+    }
+    GitHubReleaseConfigStore.saveRepoSlug(context, slug)
+    _githubRepoSlug.value = slug
+    viewModelScope.launch {
+      _githubReleaseState.value = GitHubReleaseFetchState.Loading
+      val latestRes = GitHubReleasesClient.fetchLatestRelease(slug)
+      val recentRes = GitHubReleasesClient.fetchRecentReleases(slug, limit = 8)
+      latestRes.fold(
+        onSuccess = { latest ->
+          val recent = recentRes.getOrElse { listOf(latest) }
+            .ifEmpty { listOf(latest) }
+          _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
+            repoSlug = slug,
+            latestRelease = latest,
+            recentReleases = recent,
+            syncedAtMillis = System.currentTimeMillis(),
+          )
+          val apkNote = latest.apkAsset?.let { " • APK: ${it.name}" } ?: " • No .apk asset found"
+          _actionState.value = AdminActionState.Feedback(
+            "Synced GitHub ${latest.tagName} (Build ${latest.versionCode})$apkNote"
+          )
+        },
+        onFailure = { error ->
+          val message = error.localizedMessage ?: "Unable to fetch releases from $slug."
+          _githubReleaseState.value = GitHubReleaseFetchState.Error(message)
+          _actionState.value = AdminActionState.Feedback(message, isError = true)
+        },
+      )
+    }
+  }
+
+  fun fetchLatestGitHubReleaseForDialog(
+    context: Context,
+    rawRepoInput: String,
+    onLoaded: (GitHubReleaseInfo) -> Unit,
+    onError: (String) -> Unit,
+  ) {
+    val slug = GitHubReleasesClient.parseRepoSlug(rawRepoInput)
+    if (slug == null) {
+      onError("Enter a valid GitHub repo (e.g. username/repo-name).")
+      return
+    }
+    GitHubReleaseConfigStore.saveRepoSlug(context, slug)
+    _githubRepoSlug.value = slug
+    viewModelScope.launch {
+      val latestRes = GitHubReleasesClient.fetchLatestRelease(slug)
+      latestRes.fold(
+        onSuccess = { release ->
+          val recent = GitHubReleasesClient.fetchRecentReleases(slug, limit = 8)
+            .getOrElse { listOf(release) }
+            .ifEmpty { listOf(release) }
+          _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
+            repoSlug = slug,
+            latestRelease = release,
+            recentReleases = recent,
+            syncedAtMillis = System.currentTimeMillis(),
+          )
+          onLoaded(release)
+        },
+        onFailure = { error ->
+          onError(error.localizedMessage ?: "Failed to load GitHub release.")
+        },
+      )
+    }
+  }
+
+  fun postFeedback(message: String, isError: Boolean = false) {
+    _actionState.value = AdminActionState.Feedback(message, isError = isError)
   }
 
   fun selectCourse(courseId: String?) {
@@ -317,6 +435,83 @@ class AdminPortalViewModel(
           AdminActionState.Feedback(it.localizedMessage ?: "Failed to update release status", isError = true)
         },
       )
+    }
+  }
+
+  fun checkForAppUpdates(
+    currentVersionCode: Int,
+    currentVersionName: String,
+    context: Context? = null,
+    onUpdateFound: (AppUpdateRelease) -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Checking Firestore & GitHub Releases for updates...")
+      val firestoreResult = portalRepository.fetchLatestAppUpdateFromServer()
+      val firestoreRelease = firestoreResult.getOrNull()
+
+      val configuredSlug = _githubRepoSlug.value
+        .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
+        .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
+
+      val githubReleaseInfo = if (configuredSlug.isNotBlank()) {
+        GitHubReleasesClient.fetchLatestRelease(configuredSlug).getOrNull()?.also { latest ->
+          _githubRepoSlug.value = configuredSlug
+          _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
+            repoSlug = configuredSlug,
+            latestRelease = latest,
+            recentReleases = listOf(latest),
+            syncedAtMillis = System.currentTimeMillis(),
+          )
+        }
+      } else {
+        null
+      }
+
+      val githubAppRelease = githubReleaseInfo?.takeIf { it.hasInstallableApk }?.toAppUpdateRelease()
+      val bestRelease = when {
+        firestoreRelease != null && githubAppRelease != null -> {
+          if (githubAppRelease.versionCode > firestoreRelease.versionCode) githubAppRelease else firestoreRelease
+        }
+        firestoreRelease != null -> firestoreRelease
+        githubAppRelease != null -> githubAppRelease
+        else -> null
+      }
+
+      if (bestRelease != null) {
+        _manualAppUpdateOverride.value = bestRelease
+      }
+
+      when {
+        bestRelease == null && firestoreResult.isFailure -> {
+          _actionState.value = AdminActionState.Feedback(
+            firestoreResult.exceptionOrNull()?.localizedMessage
+              ?: "Could not reach server to check for updates.",
+            isError = true,
+          )
+        }
+        bestRelease == null -> {
+          _actionState.value = AdminActionState.Feedback(
+            "No update release published yet. Running v$currentVersionName (Build $currentVersionCode)."
+          )
+        }
+        !bestRelease.active -> {
+          _actionState.value = AdminActionState.Feedback(
+            "Latest release v${bestRelease.versionName} (Build ${bestRelease.versionCode}) is currently paused."
+          )
+        }
+        bestRelease.isUpdateAvailable(currentVersionCode) -> {
+          val sourceTag = AppUpdateLinkNormalizer.detectSourceLabel(bestRelease.downloadUrl)
+          _actionState.value = AdminActionState.Feedback(
+            "Update v${bestRelease.versionName} (Build ${bestRelease.versionCode}) available via $sourceTag!"
+          )
+          onUpdateFound(bestRelease)
+        }
+        else -> {
+          _actionState.value = AdminActionState.Feedback(
+            "Up to date: installed v$currentVersionName (Build $currentVersionCode) matches or exceeds v${bestRelease.versionName} (Build ${bestRelease.versionCode})."
+          )
+        }
+      }
     }
   }
 
@@ -681,6 +876,39 @@ class AdminPortalViewModel(
             it.localizedMessage ?: "Failed to import MCQ questions",
             isError = true,
           )
+        },
+      )
+    }
+  }
+
+  fun updateTestQuestion(
+    existingQuestion: TestQuestion,
+    course: Course,
+    testMode: TestMode,
+    questionText: String,
+    options: List<String>,
+    correctOptionIndex: Int,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+  ) {
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Updating MCQ question...")
+      val result = portalRepository.updateTestQuestion(
+        existingQuestion = existingQuestion,
+        course = course,
+        testMode = testMode,
+        questionText = questionText,
+        options = options,
+        correctOptionIndex = correctOptionIndex,
+        includeInPractice = includeInPractice,
+        includeInFinal = includeInFinal,
+        actorRole = actorRole,
+        actorName = actorName,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Updated MCQ question in ${course.code}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update MCQ question", isError = true)
         },
       )
     }

@@ -55,9 +55,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +67,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
@@ -75,24 +78,29 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,6 +133,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -149,7 +158,11 @@ import com.example.ui.theme.DarkCategoryCyan
 import com.example.ui.theme.DarkCategoryEmerald
 import com.example.ui.theme.DarkCategoryRose
 import com.example.ui.theme.DarkCategoryViolet
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalPortalGlassTokens
+import com.example.ui.theme.NunitoFontFamily
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.PlayfairDisplayFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -222,47 +235,14 @@ fun AuroraBackground(
   modifier: Modifier = Modifier,
   content: @Composable BoxScope.() -> Unit,
 ) {
-  val tokens = LocalPortalGlassTokens.current
   Box(
     modifier = modifier
       .fillMaxSize()
-      .background(
-        Brush.verticalGradient(
-          colors = listOf(tokens.auroraStart, tokens.auroraMid, tokens.auroraEnd)
-        )
-      ),
+      .background(MaterialTheme.colorScheme.background),
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val minDim = size.minDimension.coerceAtLeast(1f)
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(tokens.orbPrimary, Color.Transparent),
-          center = Offset(size.width * 0.16f, size.height * 0.12f),
-          radius = minDim * 0.72f,
-        ),
-        center = Offset(size.width * 0.16f, size.height * 0.12f),
-        radius = minDim * 0.72f,
-      )
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(tokens.orbSecondary, Color.Transparent),
-          center = Offset(size.width * 0.88f, size.height * 0.28f),
-          radius = minDim * 0.65f,
-        ),
-        center = Offset(size.width * 0.88f, size.height * 0.28f),
-        radius = minDim * 0.65f,
-      )
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(tokens.orbTertiary, Color.Transparent),
-          center = Offset(size.width * 0.42f, size.height * 0.86f),
-          radius = minDim * 0.78f,
-        ),
-        center = Offset(size.width * 0.42f, size.height * 0.86f),
-        radius = minDim * 0.78f,
-      )
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+      content()
     }
-    content()
   }
 }
 
@@ -278,68 +258,14 @@ fun GlassCard(
 ) {
   val tokens = LocalPortalGlassTokens.current
   val baseColor = if (elevated) tokens.glassSurfaceElevated else tokens.glassSurface
-  val borderBrush = if (accentColor != null) {
-    Brush.linearGradient(
-      colors = listOf(
-        accentColor.copy(alpha = if (tokens.isDark) 0.65f else 0.42f),
-        tokens.neuBevelTop.copy(alpha = if (tokens.isDark) 0.55f else 0.90f),
-        tokens.neuBevelBottom.copy(alpha = if (tokens.isDark) 0.80f else 0.70f),
-      )
-    )
-  } else {
-    Brush.linearGradient(
-      colors = listOf(
-        tokens.neuBevelTop.copy(alpha = if (tokens.isDark) 0.65f else 0.95f),
-        tokens.neuBevelBottom.copy(alpha = if (tokens.isDark) 0.85f else 0.75f),
-      )
-    )
-  }
-
-  // Tactile Neumorphic dual-directional soft shadow (top-left highlight + bottom-right depth)
-  val neuShadowModifier = Modifier.drawBehind {
-    val radius = 20.dp.toPx()
-    val corner = CornerRadius(radius, radius)
-    val lift = if (elevated) 5.dp.toPx() else 3.5.dp.toPx()
-    val spread = if (elevated) 2.5.dp.toPx() else 1.5.dp.toPx()
-
-    // Outer ambient dark shadow (bottom-right)
-    drawRoundRect(
-      color = tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.42f else 0.24f),
-      topLeft = Offset(lift * 1.45f, lift * 1.45f),
-      size = Size(size.width + spread, size.height + spread),
-      cornerRadius = corner,
-    )
-    // Inner crisp dark shadow (bottom-right)
-    drawRoundRect(
-      color = tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.68f else 0.38f),
-      topLeft = Offset(lift, lift),
-      size = size,
-      cornerRadius = corner,
-    )
-    // Outer soft light specular glow (top-left)
-    drawRoundRect(
-      color = tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.22f else 0.55f),
-      topLeft = Offset(-lift * 1.25f, -lift * 1.25f),
-      size = size,
-      cornerRadius = corner,
-    )
-    // Inner light specular highlight (top-left)
-    drawRoundRect(
-      color = tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.44f else 0.88f),
-      topLeft = Offset(-lift * 0.75f, -lift * 0.75f),
-      size = size,
-      cornerRadius = corner,
-    )
-  }
+  val borderColor = tokens.glassBorder
 
   val interactiveModifier = if (onClick != null) {
     modifier
-      .then(neuShadowModifier)
-      .bounceClick(enabled = enabled)
       .clip(shape)
       .clickable(enabled = enabled, onClick = onClick)
   } else {
-    modifier.then(neuShadowModifier)
+    modifier
   }
 
   Surface(
@@ -347,34 +273,11 @@ fun GlassCard(
     shape = shape,
     color = baseColor,
     contentColor = MaterialTheme.colorScheme.onSurface,
-    border = BorderStroke(1.2.dp, borderBrush),
+    border = BorderStroke(1.dp, borderColor),
     shadowElevation = 0.dp,
   ) {
-    val surfaceSheen = Brush.linearGradient(
-      colors = listOf(
-        tokens.neuLightShadow.copy(alpha = if (tokens.isDark) 0.14f else 0.45f),
-        Color.Transparent,
-        tokens.neuDarkShadow.copy(alpha = if (tokens.isDark) 0.18f else 0.08f),
-      )
-    )
     Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .background(surfaceSheen)
-        .then(
-          if (accentColor != null) {
-            Modifier.background(
-              Brush.horizontalGradient(
-                colors = listOf(
-                  accentColor.copy(alpha = if (tokens.isDark) 0.16f else 0.09f),
-                  Color.Transparent,
-                )
-              )
-            )
-          } else {
-            Modifier
-          }
-        ),
+      modifier = Modifier.fillMaxWidth(),
       content = content,
     )
   }
@@ -387,37 +290,28 @@ fun ThemeToggleButton(
   modifier: Modifier = Modifier,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  val (icon, shortLabel) = when (themePreference) {
-    ThemePreference.SYSTEM -> Icons.Filled.BrightnessAuto to "Auto"
-    ThemePreference.LIGHT -> Icons.Filled.LightMode to "Light"
-    ThemePreference.DARK -> Icons.Filled.DarkMode to "Dark"
+  val icon = when (themePreference) {
+    ThemePreference.SYSTEM -> Icons.Filled.BrightnessAuto
+    ThemePreference.LIGHT -> Icons.Filled.LightMode
+    ThemePreference.DARK -> Icons.Filled.DarkMode
   }
   Surface(
     onClick = onCycleTheme,
-    shape = RoundedCornerShape(50),
-    color = tokens.glassSurfaceElevated,
+    shape = CircleShape,
+    color = if (tokens.isDark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
     border = BorderStroke(1.dp, tokens.glassBorder),
+    shadowElevation = 0.dp,
     modifier = modifier
+      .size(40.dp)
       .minimumInteractiveComponentSize()
-      .bounceClick()
       .testTag("theme_toggle_button"),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
+    Box(contentAlignment = Alignment.Center) {
       Icon(
         imageVector = icon,
         contentDescription = "Theme: ${themePreference.label}. Tap to switch.",
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(16.dp),
-      )
-      Text(
-        text = shortLabel,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.size(19.dp),
       )
     }
   }
@@ -508,19 +402,37 @@ fun InitialsMonogram(
   containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
   contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
+  val tokens = LocalPortalGlassTokens.current
+  val ringColor = MaterialTheme.colorScheme.primary
   Box(
     modifier = modifier
       .size(size)
       .clip(CircleShape)
-      .background(containerColor),
+      .background(
+        Brush.linearGradient(
+          colors = listOf(
+            containerColor,
+            ringColor.copy(alpha = if (tokens.isDark) 0.42f else 0.22f),
+          )
+        )
+      )
+      .padding(2.dp),
     contentAlignment = Alignment.Center,
   ) {
-    Text(
-      text = PortalFormatters.initialsFor(name),
-      style = MaterialTheme.typography.titleMedium,
-      fontWeight = FontWeight.Bold,
-      color = contentColor,
-    )
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .clip(CircleShape)
+        .background(containerColor),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = PortalFormatters.initialsFor(name),
+        style = if (size >= 64.dp) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = contentColor,
+      )
+    }
   }
 }
 
@@ -594,6 +506,7 @@ fun MaterialTypeBadge(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CourseSummaryCard(
   course: Course,
@@ -602,98 +515,168 @@ fun CourseSummaryCard(
   trailingContent: @Composable (() -> Unit)? = null,
 ) {
   val tokens = LocalPortalGlassTokens.current
+  val metrics = currentPortalLayoutMetrics()
   val accent = remember(course.category, tokens.isDark) { categoryAccentFor(course.category, tokens.isDark) }
 
-  GlassCard(
+  val cardBg = if (tokens.isDark) {
+    MaterialTheme.colorScheme.surfaceContainerHigh
+  } else {
+    MaterialTheme.colorScheme.surfaceContainerLowest
+  }
+  val headerTint = accent.copy(alpha = if (tokens.isDark) 0.16f else 0.08f)
+
+  Surface(
     onClick = onClick,
-    accentColor = accent,
+    shape = RoundedCornerShape(18.dp),
+    color = cardBg,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    border = BorderStroke(1.dp, accent.copy(alpha = if (tokens.isDark) 0.34f else 0.22f)),
+    shadowElevation = 0.dp,
     modifier = modifier.fillMaxWidth(),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = accent.copy(alpha = if (tokens.isDark) 0.25f else 0.14f),
-        modifier = Modifier.size(50.dp),
+    Column(modifier = Modifier.fillMaxWidth()) {
+      // Vibrant category color ribbon header
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(headerTint)
+          .padding(horizontal = metrics.cardPadding, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = Icons.Filled.Book,
-            contentDescription = course.title,
-            tint = accent,
-          )
-        }
-      }
-      Spacer(Modifier.width(14.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.weight(1f),
         ) {
           Surface(
-            color = accent.copy(alpha = if (tokens.isDark) 0.28f else 0.14f),
-            shape = RoundedCornerShape(6.dp),
+            color = accent,
+            shape = RoundedCornerShape(7.dp),
           ) {
             Text(
               text = course.code,
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
               fontWeight = FontWeight.Bold,
-              color = accent,
-              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              color = if (tokens.isDark) Color(0xFF0E1019) else Color.White,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
           }
-          Text(
-            text = course.category,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-          text = course.title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          Surface(
+            color = accent.copy(alpha = if (tokens.isDark) 0.22f else 0.14f),
+            shape = RoundedCornerShape(7.dp),
           ) {
-            Icon(
-              imageVector = Icons.Filled.Person,
-              contentDescription = null,
-              modifier = Modifier.size(14.dp),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Text(
-              text = course.instructor,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = course.category.ifBlank { "General" },
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = OutfitFontFamily),
+              fontWeight = FontWeight.SemiBold,
+              color = accent,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
           }
-          Text(
-            text = "• ${course.materialCount} files",
-            style = MaterialTheme.typography.bodySmall,
-            color = accent,
-            fontWeight = FontWeight.SemiBold,
+        }
+        if (trailingContent != null) {
+          Spacer(Modifier.width(6.dp))
+          trailingContent()
+        } else {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Open ${course.title}",
+            tint = accent,
+            modifier = Modifier.size(20.dp),
           )
         }
       }
-      if (trailingContent != null) {
-        Spacer(Modifier.width(8.dp))
-        trailingContent()
+
+      // Main magazine body with Nunito title & colorful metadata chips
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = metrics.cardPadding, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        StylishIconBadge(
+          icon = Icons.Filled.Book,
+          contentDescription = course.title,
+          accentColor = accent,
+          style = IconBadgeStyle.RINGED_CIRCLE,
+          size = if (metrics.isVeryCompactWidth) 38.dp else 44.dp,
+          iconSize = 20.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+          Text(
+            text = course.title,
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = NunitoFontFamily),
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Person,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = tokens.fuchsiaAccent,
+              )
+              Text(
+                text = course.instructor,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Surface(
+              color = tokens.tealBg,
+              shape = RoundedCornerShape(6.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Folder,
+                  contentDescription = null,
+                  modifier = Modifier.size(12.dp),
+                  tint = tokens.tealAccent,
+                )
+                Text(
+                  text = "${course.materialCount} files",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                  color = tokens.tealAccent,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+            if (course.practiceQuestionCount > 0L || course.finalQuestionCount > 0L) {
+              Surface(
+                color = tokens.amberBg,
+                shape = RoundedCornerShape(6.dp),
+              ) {
+                Text(
+                  text = "P:${course.practiceQuestionCount} · F:${course.finalQuestionCount}",
+                  style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                  color = tokens.amberAccent,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -715,7 +698,7 @@ fun MaterialItemCard(
   }
   val hasFolder = material.mainFolderName.isNotBlank() || material.subFolderName.isNotBlank()
 
-  GlassCard(
+  TonalInsetCard(
     onClick = onOpenClick,
     enabled = !isLocked,
     accentColor = accent,
@@ -771,33 +754,35 @@ fun MaterialItemCard(
           }
         }
       }
+      Spacer(Modifier.width(6.dp))
       if (isLocked) {
-        Icon(
-          imageVector = Icons.Filled.Lock,
+        StylishIconBadge(
+          icon = Icons.Filled.Lock,
           contentDescription = "Locked due to expired license",
-          tint = tokens.dangerText,
-          modifier = Modifier.padding(8.dp),
+          accentColor = tokens.dangerText,
+          style = IconBadgeStyle.OUTLINED_GEM,
+          size = 36.dp,
+          iconSize = 18.dp,
         )
       } else {
-        IconButton(
-          onClick = onOpenClick,
-          modifier = Modifier.testTag("open_material_${material.id}"),
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Icon(
-            imageVector = Icons.Filled.Visibility,
+          PortalActionIconPill(
+            icon = Icons.Filled.Visibility,
             contentDescription = "View ${material.title}",
+            onClick = onOpenClick,
             tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("open_material_${material.id}"),
           )
-        }
-        if (onDeleteClick != null) {
-          IconButton(
-            onClick = onDeleteClick,
-            modifier = Modifier.testTag("delete_material_${material.id}"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.DeleteOutline,
+          if (onDeleteClick != null) {
+            PortalActionIconPill(
+              icon = Icons.Filled.DeleteOutline,
               contentDescription = "Delete material",
+              onClick = onDeleteClick,
               tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("delete_material_${material.id}"),
             )
           }
         }
@@ -911,8 +896,7 @@ fun PdfViewerDialog(
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .windowInsetsPadding(WindowInsets.statusBars)
-          .windowInsetsPadding(WindowInsets.navigationBars),
+          .windowInsetsPadding(WindowInsets.safeDrawing),
       ) {
         // Full-Screen Close Tab & Zoom Control Header
         Surface(
@@ -986,12 +970,15 @@ fun PdfViewerDialog(
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
                 text = "Pinch or tap +/- to zoom",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
               )
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1002,7 +989,9 @@ fun PdfViewerDialog(
                   enabled = zoomScale > 0.75f,
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.secondaryContainer,
-                  modifier = Modifier.testTag("pdf_zoom_out_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("pdf_zoom_out_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Filled.Remove,
@@ -1015,7 +1004,9 @@ fun PdfViewerDialog(
                   onClick = { zoomScale = 1f },
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.primaryContainer,
-                  modifier = Modifier.testTag("pdf_zoom_reset_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("pdf_zoom_reset_button"),
                 ) {
                   Text(
                     text = "${(zoomScale * 100).roundToInt()}%",
@@ -1030,7 +1021,9 @@ fun PdfViewerDialog(
                   enabled = zoomScale < 3.5f,
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.secondaryContainer,
-                  modifier = Modifier.testTag("pdf_zoom_in_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("pdf_zoom_in_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Filled.Add,
@@ -1226,8 +1219,7 @@ fun InAppDocumentPreviewDialog(
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .windowInsetsPadding(WindowInsets.statusBars)
-          .windowInsetsPadding(WindowInsets.navigationBars),
+          .windowInsetsPadding(WindowInsets.safeDrawing),
       ) {
         Surface(
           color = tokens.glassSurfaceElevated,
@@ -1295,12 +1287,15 @@ fun InAppDocumentPreviewDialog(
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
                 text = "Pinch or tap +/- to zoom",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
               )
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1315,7 +1310,9 @@ fun InAppDocumentPreviewDialog(
                   enabled = zoomPercent > 75,
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.secondaryContainer,
-                  modifier = Modifier.testTag("doc_zoom_out_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("doc_zoom_out_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Filled.Remove,
@@ -1332,7 +1329,9 @@ fun InAppDocumentPreviewDialog(
                   },
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.primaryContainer,
-                  modifier = Modifier.testTag("doc_zoom_reset_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("doc_zoom_reset_button"),
                 ) {
                   Text(
                     text = "$zoomPercent%",
@@ -1351,7 +1350,9 @@ fun InAppDocumentPreviewDialog(
                   enabled = zoomPercent < 250,
                   shape = RoundedCornerShape(10.dp),
                   color = MaterialTheme.colorScheme.secondaryContainer,
-                  modifier = Modifier.testTag("doc_zoom_in_button"),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("doc_zoom_in_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Filled.Add,
@@ -1546,6 +1547,24 @@ fun AnimatedExamTimer(
 }
 
 object PortalWishesCatalog {
+  private val todayFormatter = SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault())
+
+  private val generalWishes = listOf(
+    "Wishing you a focused, productive, and joyful day of learning and growth.",
+    "Small consistent steps every day build extraordinary mastery. Have a wonderful day ahead!",
+    "May today bring clarity to your studies, confidence to your exams, and pride in your progress.",
+    "Every new concept you master today opens a brighter door for tomorrow. Keep shining!",
+    "Wishing you calm focus, sharp thinking, and rewarding moments throughout the day.",
+    "Great achievements begin with curiosity and steady effort. Make today count!",
+  )
+
+  private val facultyWishes = listOf(
+    "Thank you for guiding and inspiring learners every day. Wishing you a smooth, rewarding session!",
+    "Your mentorship shapes confident futures. Wishing you an energized and impactful day ahead.",
+    "Wishing you clarity, efficiency, and proud milestones across every batch and assessment today.",
+    "Every question crafted and lesson shared empowers a student's journey. Have a wonderful day!",
+  )
+
   fun timeOfDayGreeting(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): String {
     return when {
       hourOfDay < 12 -> "🌅 Good Morning"
@@ -1553,6 +1572,18 @@ object PortalWishesCatalog {
       hourOfDay < 21 -> "🌆 Good Evening"
       else -> "🌙 Good Night"
     }
+  }
+
+  fun formattedToday(): String = todayFormatter.format(Date())
+
+  fun dailyWish(roleLabel: String? = null, offset: Int = 0): String {
+    val isFaculty = roleLabel?.lowercase()?.let {
+      it.contains("admin") || it.contains("staff") || it.contains("faculty")
+    } == true
+    val pool = if (isFaculty) facultyWishes else generalWishes
+    val daySeed = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+    val index = abs(daySeed + offset) % pool.size
+    return pool[index]
   }
 
   fun examBestWishesGreeting(studentName: String = ""): String {
@@ -1565,17 +1596,21 @@ object PortalWishesCatalog {
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PortalWelcomeDialog(
   userName: String?,
   roleLabel: String?,
-  achievementTags: List<String>,
+  achievementTags: List<String> = emptyList(),
   onDismiss: () -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
+  val metrics = currentPortalLayoutMetrics()
   val greeting = PortalWishesCatalog.timeOfDayGreeting()
   val displayTitle = if (!userName.isNullOrBlank()) "$greeting, $userName!" else "$greeting!"
+  var wishOffset by remember { mutableIntStateOf(0) }
+  val wishMessage = remember(roleLabel, wishOffset) {
+    PortalWishesCatalog.dailyWish(roleLabel = roleLabel, offset = wishOffset)
+  }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -1587,14 +1622,15 @@ fun PortalWelcomeDialog(
       accentColor = tokens.primaryAccent,
       modifier = Modifier
         .fillMaxWidth()
+        .widthIn(max = 460.dp)
         .testTag("app_welcome_dialog"),
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+          .padding(if (metrics.isVeryCompactWidth) 14.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1604,9 +1640,10 @@ fun PortalWelcomeDialog(
           Surface(
             color = tokens.primaryAccentBg,
             shape = RoundedCornerShape(50),
+            modifier = Modifier.weight(1f, fill = false),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -1621,81 +1658,149 @@ fun PortalWelcomeDialog(
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.primaryAccent,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
           IconButton(onClick = onDismiss) {
-            Icon(Icons.Filled.Close, contentDescription = "Close welcome greeting")
+            Icon(
+              Icons.Filled.Close,
+              contentDescription = "Close welcome greeting",
+              tint = MaterialTheme.colorScheme.onSurface,
+            )
           }
         }
 
-        Text(
-          text = displayTitle,
-          style = MaterialTheme.typography.headlineSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = displayTitle,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = PortalWishesCatalog.formattedToday(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
 
-        if (achievementTags.isNotEmpty()) {
+        // Warm Neumorphic Daily Wishes Card (no achievement tags)
+        Surface(
+          color = if (tokens.isDark) tokens.primaryAccentBg.copy(alpha = 0.55f) else tokens.primaryAccentBg.copy(alpha = 0.50f),
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.dp, tokens.primaryAccent.copy(alpha = if (tokens.isDark) 0.45f else 0.25f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("welcome_wishes_card"),
+        ) {
           Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(
-              imageVector = Icons.Filled.EmojiEvents,
-              contentDescription = null,
-              tint = tokens.warningText,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text = "Achievements & Activity Tags",
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            achievementTags.forEach { tag ->
-              Surface(
-                color = tokens.successBg,
-                shape = RoundedCornerShape(50),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Verified,
-                    contentDescription = null,
-                    tint = tokens.successText,
-                    modifier = Modifier.size(13.dp),
-                  )
-                  Text(
-                    text = tag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.successText,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
+            Surface(
+              color = tokens.primaryAccent.copy(alpha = if (tokens.isDark) 0.24f else 0.16f),
+              shape = CircleShape,
+              modifier = Modifier.size(34.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.Filled.FormatQuote,
+                  contentDescription = null,
+                  tint = tokens.primaryAccent,
+                  modifier = Modifier.size(18.dp),
+                )
               }
+            }
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = "Today's Warm Wish",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = tokens.primaryAccent,
+              )
+              Text(
+                text = wishMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
             }
           }
         }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-        ) {
-          Button(
-            onClick = onDismiss,
-            modifier = Modifier
-              .bounceClick()
-              .testTag("continue_portal_button"),
+        if (metrics.preferStackedActions) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text("Let's Go")
+            Button(
+              onClick = onDismiss,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .bounceClick()
+                .testTag("continue_portal_button"),
+            ) {
+              Text("Let's Go")
+            }
+            TextButton(
+              onClick = { wishOffset += 1 },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("refresh_wish_button"),
+            ) {
+              Icon(
+                Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = tokens.primaryAccent,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text("New Wish", color = tokens.primaryAccent, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(
+              onClick = { wishOffset += 1 },
+              modifier = Modifier.testTag("refresh_wish_button"),
+            ) {
+              Icon(
+                Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = tokens.primaryAccent,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text("New Wish", color = tokens.primaryAccent, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+              onClick = onDismiss,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .bounceClick()
+                .testTag("continue_portal_button"),
+            ) {
+              Text("Let's Go")
+            }
           }
         }
       }
@@ -1708,65 +1813,130 @@ fun PortalWelcomeDialog(
 fun WelcomeAchievementBanner(
   userName: String,
   roleLabel: String,
-  achievementTags: List<String>,
+  achievementTags: List<String> = emptyList(),
   modifier: Modifier = Modifier,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  GlassCard(
-    modifier = modifier.fillMaxWidth(),
-    accentColor = tokens.primaryAccent,
+  val metrics = currentPortalLayoutMetrics()
+  var wishOffset by remember { mutableIntStateOf(0) }
+  val wishMessage = remember(roleLabel, wishOffset) {
+    PortalWishesCatalog.dailyWish(roleLabel = roleLabel, offset = wishOffset)
+  }
+
+  // Distinct role-themed vibrant multi-stop gradient hero
+  val gradientStops = remember(roleLabel, tokens.isDark) {
+    when {
+      roleLabel.contains("Admin", ignoreCase = true) -> {
+        if (tokens.isDark) listOf(Color(0xFF3B1F7A), Color(0xFF7B217D), Color(0xFF9F1D5C))
+        else listOf(Color(0xFF5B3CE6), Color(0xFF9333EA), Color(0xFFDB2777))
+      }
+      roleLabel.contains("Staff", ignoreCase = true) -> {
+        if (tokens.isDark) listOf(Color(0xFF114B5F), Color(0xFF0F6B5E), Color(0xFF3E348C))
+        else listOf(Color(0xFF0F766E), Color(0xFF0D9488), Color(0xFF4F46E5))
+      }
+      else -> {
+        if (tokens.isDark) listOf(Color(0xFF2E2274), Color(0xFF832265), Color(0xFFB45309))
+        else listOf(Color(0xFF4F46E5), Color(0xFFBE185D), Color(0xFFD97706))
+      }
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(22.dp),
+    color = Color.Transparent,
+    contentColor = Color.White,
+    border = BorderStroke(1.dp, Color.White.copy(alpha = if (tokens.isDark) 0.18f else 0.25f)),
+    shadowElevation = 0.dp,
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(22.dp))
+      .background(Brush.linearGradient(colors = gradientStops))
+      .testTag("daily_wishes_banner_card"),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+        .padding(
+          horizontal = if (metrics.isVeryCompactWidth) 14.dp else 18.dp,
+          vertical = if (metrics.isVeryCompactWidth) 12.dp else 16.dp,
+        ),
+      verticalArrangement = Arrangement.spacedBy(if (metrics.isVeryCompactWidth) 6.dp else 8.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-          text = "${PortalWishesCatalog.timeOfDayGreeting()}, $userName!",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-          color = tokens.primaryAccent,
-        )
-        Text(
-          text = roleLabel,
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      if (achievementTags.isNotEmpty()) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-          achievementTags.forEach { tag ->
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
             Surface(
-              color = tokens.primaryAccentBg,
+              color = Color.White.copy(alpha = 0.22f),
               shape = RoundedCornerShape(50),
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.EmojiEvents,
-                  contentDescription = null,
-                  tint = tokens.warningText,
-                  modifier = Modifier.size(13.dp),
-                )
-                Text(
-                  text = tag,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = tokens.primaryAccent,
-                )
-              }
+              Text(
+                text = roleLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = OutfitFontFamily),
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+              )
             }
+            Text(
+              text = PortalWishesCatalog.formattedToday(),
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+              color = Color.White.copy(alpha = 0.88f),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          // Editorial Serif greeting using Playfair Display
+          Text(
+            text = "${PortalWishesCatalog.timeOfDayGreeting()}, $userName!",
+            style = (if (metrics.isVeryCompactWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
+              .copy(fontFamily = PlayfairDisplayFontFamily),
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Surface(
+          color = Color.White.copy(alpha = 0.16f),
+          shape = CircleShape,
+        ) {
+          IconButton(
+            onClick = { wishOffset += 1 },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("banner_refresh_wish_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Refresh,
+              contentDescription = "Refresh daily wish",
+              tint = Color.White,
+              modifier = Modifier.size(18.dp),
+            )
           }
         }
       }
+
+      Text(
+        text = wishMessage,
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = 0.90f),
+        maxLines = if (metrics.isVeryCompactWidth) 1 else 2,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }
@@ -1799,13 +1969,17 @@ fun AnimatedSplashScreen(
     Box(
       modifier = modifier
         .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
         .testTag("animated_splash_screen"),
       contentAlignment = Alignment.Center,
     ) {
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.padding(24.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(24.dp),
       ) {
         Surface(
           shape = RoundedCornerShape(32.dp),
@@ -1833,12 +2007,14 @@ fun AnimatedSplashScreen(
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
+          textAlign = TextAlign.Center,
         )
 
         Text(
           text = "Loading Secure Portal & Cloud Sync...",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
         )
 
         Spacer(Modifier.height(12.dp))

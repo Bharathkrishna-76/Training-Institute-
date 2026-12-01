@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -24,14 +25,22 @@ data class PortalGlassTokens(
   val glassSurfaceElevated: Color,
   val glassBorder: Color,
   val glassHighlight: Color,
-  // Neumorphic dual-shadow & specular bevel tokens
   val neuLightShadow: Color,
   val neuDarkShadow: Color,
   val neuBevelTop: Color,
   val neuBevelBottom: Color,
-  // Theme-adaptive semantic text & pill container tokens (always high contrast in Light & Dark)
   val primaryAccent: Color,
   val primaryAccentBg: Color,
+  val tealAccent: Color,
+  val tealBg: Color,
+  val roseAccent: Color,
+  val roseBg: Color,
+  val amberAccent: Color,
+  val amberBg: Color,
+  val cyanAccent: Color,
+  val cyanBg: Color,
+  val fuchsiaAccent: Color,
+  val fuchsiaBg: Color,
   val successText: Color,
   val successBg: Color,
   val warningText: Color,
@@ -41,7 +50,6 @@ data class PortalGlassTokens(
   val primaryButtonBg: Color,
   val successButtonBg: Color,
   val dangerButtonBg: Color,
-  // Aurora canvas backdrop tokens
   val auroraStart: Color,
   val auroraMid: Color,
   val auroraEnd: Color,
@@ -52,60 +60,80 @@ data class PortalGlassTokens(
 
 private val LightGlassTokens = PortalGlassTokens(
   isDark = false,
-  glassSurface = Color(0xFFF1F5FC),
-  glassSurfaceElevated = Color(0xFFF7FAFF),
-  glassBorder = Color(0xFFD6E2F2),
-  glassHighlight = CobaltPrimary.copy(alpha = 0.14f),
-  neuLightShadow = Color(0xFFFFFFFF),
-  neuDarkShadow = Color(0xFFAABBD4),
-  neuBevelTop = Color(0xFFFFFFFF),
-  neuBevelBottom = Color(0xFFC5D5EB),
+  glassSurface = Color(0xFFFFFFFF),
+  glassSurfaceElevated = Color(0xFFFFFFFF),
+  glassBorder = Color(0xFFE5E4F1),
+  glassHighlight = CobaltPrimary.copy(alpha = 0.08f),
+  neuLightShadow = Color.Transparent,
+  neuDarkShadow = Color(0x14161626),
+  neuBevelTop = Color(0xFFE5E4F1),
+  neuBevelBottom = Color(0xFFE5E4F1),
   primaryAccent = CobaltPrimary,
   primaryAccentBg = CobaltContainer,
+  tealAccent = LightTealAccent,
+  tealBg = LightTealBg,
+  roseAccent = LightRoseAccent,
+  roseBg = LightRoseBg,
+  amberAccent = LightAmberAccent,
+  amberBg = LightAmberBg,
+  cyanAccent = LightCyanAccent,
+  cyanBg = LightCyanBg,
+  fuchsiaAccent = LightFuchsiaAccent,
+  fuchsiaBg = LightFuchsiaBg,
   successText = StatusActiveEmerald,
   successBg = StatusActiveBg,
   warningText = StatusWarningAmber,
   warningBg = StatusWarningBg,
   dangerText = StatusExpiredCrimson,
   dangerBg = StatusExpiredBg,
-  primaryButtonBg = Color(0xFF2563EB),
+  primaryButtonBg = Color(0xFF6346F2),
   successButtonBg = Color(0xFF059669),
-  dangerButtonBg = Color(0xFFDC2626),
+  dangerButtonBg = Color(0xFFE11D48),
   auroraStart = AuroraLightTop,
   auroraMid = AuroraLightMid,
   auroraEnd = AuroraLightBottom,
-  orbPrimary = AuroraLightOrbOne.copy(alpha = 0.16f),
-  orbSecondary = AuroraLightOrbTwo.copy(alpha = 0.14f),
-  orbTertiary = AuroraLightOrbThree.copy(alpha = 0.14f),
+  orbPrimary = Color.Transparent,
+  orbSecondary = Color.Transparent,
+  orbTertiary = Color.Transparent,
 )
 
 private val DarkGlassTokens = PortalGlassTokens(
   isDark = true,
-  glassSurface = Color(0xFF16223A),
-  glassSurfaceElevated = Color(0xFF1D2C4A),
-  glassBorder = Color(0xFF324870),
-  glassHighlight = DarkPrimary.copy(alpha = 0.24f),
-  neuLightShadow = Color(0xFF2B416B),
-  neuDarkShadow = Color(0xFF050A14),
-  neuBevelTop = Color(0xFF395385),
-  neuBevelBottom = Color(0xFF0B1222),
+  glassSurface = Color(0xFF161925),
+  glassSurfaceElevated = Color(0xFF1C2032),
+  glassBorder = Color(0xFF2B3046),
+  glassHighlight = DarkPrimary.copy(alpha = 0.14f),
+  neuLightShadow = Color.Transparent,
+  neuDarkShadow = Color(0x33000000),
+  neuBevelTop = Color(0xFF2B3046),
+  neuBevelBottom = Color(0xFF2B3046),
   primaryAccent = DarkCobaltAccent,
   primaryAccentBg = DarkCobaltBg,
+  tealAccent = DarkTealAccent,
+  tealBg = DarkTealBg,
+  roseAccent = DarkRoseAccent,
+  roseBg = DarkRoseBg,
+  amberAccent = DarkAmberAccent,
+  amberBg = DarkAmberBg,
+  cyanAccent = DarkCyanAccent,
+  cyanBg = DarkCyanBg,
+  fuchsiaAccent = DarkFuchsiaAccent,
+  fuchsiaBg = DarkFuchsiaBg,
   successText = DarkStatusActiveEmerald,
   successBg = DarkStatusActiveBg,
   warningText = DarkStatusWarningAmber,
   warningBg = DarkStatusWarningBg,
   dangerText = DarkStatusExpiredCrimson,
   dangerBg = DarkStatusExpiredBg,
-  primaryButtonBg = Color(0xFF2563EB),
-  successButtonBg = Color(0xFF059669),
-  dangerButtonBg = Color(0xFFDC2626),
+  primaryButtonBg = Color(0xFF7C5DFA),
+  successButtonBg = Color(0xFF10B981),
+  dangerButtonBg = Color(0xFFE11D48),
   auroraStart = AuroraDarkTop,
   auroraMid = AuroraDarkMid,
   auroraEnd = AuroraDarkBottom,
-  orbPrimary = AuroraDarkOrbOne.copy(alpha = 0.18f),
-  orbSecondary = AuroraDarkOrbTwo.copy(alpha = 0.16f),
-  orbTertiary = AuroraDarkOrbThree.copy(alpha = 0.14f),
+  orbPrimary = Color.Transparent,
+  orbSecondary = Color.Transparent,
+  orbTertiary = Color.Transparent,
 )
 
 val LocalPortalGlassTokens = staticCompositionLocalOf { LightGlassTokens }
@@ -129,13 +157,13 @@ private val DarkColorScheme = darkColorScheme(
   onSurface = DarkTextPrimary,
   surfaceVariant = DarkSurfaceVariant,
   onSurfaceVariant = DarkTextSecondary,
-  surfaceContainerLowest = Color(0xFF0D1424),
-  surfaceContainerLow = Color(0xFF141F35),
-  surfaceContainer = Color(0xFF192640),
-  surfaceContainerHigh = Color(0xFF1E2D4C),
-  surfaceContainerHighest = Color(0xFF26385C),
+  surfaceContainerLowest = Color(0xFF0E1019),
+  surfaceContainerLow = Color(0xFF131622),
+  surfaceContainer = Color(0xFF161925),
+  surfaceContainerHigh = Color(0xFF1E2235),
+  surfaceContainerHighest = Color(0xFF272C42),
   outline = DarkOutline,
-  outlineVariant = Color(0xFF354A73),
+  outlineVariant = Color(0xFF2B3046),
   error = DarkError,
   onError = DarkOnError,
   errorContainer = DarkErrorContainer,
@@ -162,12 +190,12 @@ private val LightColorScheme = lightColorScheme(
   surfaceVariant = LightSurfaceVariant,
   onSurfaceVariant = LightTextSecondary,
   surfaceContainerLowest = Color(0xFFFFFFFF),
-  surfaceContainerLow = Color(0xFFF4F8FE),
-  surfaceContainer = Color(0xFFEDF3FB),
-  surfaceContainerHigh = Color(0xFFE7EFFA),
-  surfaceContainerHighest = Color(0xFFDFE9F7),
+  surfaceContainerLow = Color(0xFFFAFAFE),
+  surfaceContainer = Color(0xFFF3F2FA),
+  surfaceContainerHigh = Color(0xFFECEAF6),
+  surfaceContainerHighest = Color(0xFFE4E2F2),
   outline = LightOutline,
-  outlineVariant = Color(0xFFCBD8EB),
+  outlineVariant = Color(0xFFE5E4F1),
   error = LightError,
   onError = LightOnError,
   errorContainer = LightErrorContainer,
@@ -175,9 +203,9 @@ private val LightColorScheme = lightColorScheme(
 )
 
 val PortalShapes = Shapes(
-  small = RoundedCornerShape(14.dp),
-  medium = RoundedCornerShape(20.dp),
-  large = RoundedCornerShape(28.dp),
+  small = RoundedCornerShape(10.dp),
+  medium = RoundedCornerShape(16.dp),
+  large = RoundedCornerShape(22.dp),
 )
 
 @Composable
@@ -198,12 +226,20 @@ fun LearningPortalTheme(
 
   val glassTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
 
-  CompositionLocalProvider(LocalPortalGlassTokens provides glassTokens) {
+  CompositionLocalProvider(
+    LocalPortalGlassTokens provides glassTokens,
+    LocalContentColor provides colorScheme.onBackground,
+  ) {
     MaterialTheme(
       colorScheme = colorScheme,
       typography = PortalTypography,
       shapes = PortalShapes,
-      content = content,
+      content = {
+        CompositionLocalProvider(
+          LocalContentColor provides colorScheme.onBackground,
+          content = content,
+        )
+      },
     )
   }
 }

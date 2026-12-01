@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,15 +12,20 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -43,9 +50,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ThemePreference
 import com.example.ui.components.AuroraBackground
-import com.example.ui.components.GlassCard
+import com.example.ui.components.ProvidePortalLayoutMetrics
 import com.example.ui.components.ThemeToggleButton
-import com.example.ui.components.bounceClick
 import com.example.ui.theme.LocalPortalGlassTokens
 
 @Composable
@@ -59,71 +65,106 @@ fun LoginScreen(
 ) {
   val context = LocalContext.current
   val activity = context as? Activity
+  val tokens = LocalPortalGlassTokens.current
 
   AuroraBackground {
-    Box(
+    ProvidePortalLayoutMetrics(
       modifier = Modifier
         .fillMaxSize()
         .windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(horizontal = 24.dp, vertical = 20.dp),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .align(Alignment.TopEnd),
-        horizontalArrangement = Arrangement.End,
-      ) {
-        ThemeToggleButton(
-          themePreference = themePreference,
-          onCycleTheme = onCycleTheme,
-        )
-      }
+        .imePadding(),
+    ) { metrics ->
+      val outerHorizontalPadding = if (metrics.isVeryCompactWidth) 16.dp else 24.dp
+      val outerVerticalPadding = if (metrics.isCompactHeight) 12.dp else 20.dp
+      val logoSize = if (metrics.isCompactHeight || metrics.isVeryCompactWidth) 88.dp else 108.dp
 
-      val tokens = LocalPortalGlassTokens.current
-      GlassCard(
-        shape = RoundedCornerShape(28.dp),
-        elevated = true,
-        accentColor = tokens.primaryAccent,
+      Column(
         modifier = Modifier
-          .widthIn(max = 460.dp)
-          .fillMaxWidth()
-          .align(Alignment.Center),
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = outerHorizontalPadding, vertical = outerVerticalPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(20.dp),
+        // Compact top bar with brand mark + theme switcher
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Surface(
-            shape = RoundedCornerShape(24.dp),
-            shadowElevation = 6.dp,
-            modifier = Modifier.size(112.dp),
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Image(
-              painter = painterResource(id = R.drawable.ic_launcher_art),
-              contentDescription = stringResource(R.string.portal_full_title),
-              modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(24.dp))
-                .testTag("login_app_logo"),
-              contentScale = ContentScale.Crop,
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = tokens.primaryAccentBg,
+              modifier = Modifier.size(34.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.Filled.School,
+                  contentDescription = null,
+                  tint = tokens.primaryAccent,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            Text(
+              text = "Learning Portal",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onBackground,
             )
           }
+          ThemeToggleButton(
+            themePreference = themePreference,
+            onCycleTheme = onCycleTheme,
+          )
+        }
 
+        Spacer(modifier = Modifier.weight(1f, fill = true))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Clean centered app emblem
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = tokens.glassSurfaceElevated,
+          border = BorderStroke(1.dp, tokens.glassBorder),
+          shadowElevation = 0.dp,
+          modifier = Modifier.size(logoSize),
+        ) {
+          Image(
+            painter = painterResource(id = R.drawable.ic_launcher_art),
+            contentDescription = stringResource(R.string.portal_full_title),
+            modifier = Modifier
+              .fillMaxSize()
+              .clip(RoundedCornerShape(24.dp))
+              .testTag("login_app_logo"),
+            contentScale = ContentScale.Crop,
+          )
+        }
+
+        Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 14.dp else 20.dp))
+
+        Column(
+          modifier = Modifier
+            .widthIn(max = 400.dp)
+            .fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
           Text(
             text = stringResource(R.string.portal_full_title),
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onBackground,
           )
 
           if (!errorMessage.isNullOrBlank()) {
             Surface(
               color = MaterialTheme.colorScheme.errorContainer,
-              shape = MaterialTheme.shapes.small,
+              shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
@@ -135,6 +176,8 @@ fun LoginScreen(
             }
           }
 
+          Spacer(modifier = Modifier.height(8.dp))
+
           Button(
             onClick = {
               onClearError()
@@ -143,24 +186,31 @@ fun LoginScreen(
             enabled = !isSigningIn && activity != null,
             modifier = Modifier
               .fillMaxWidth()
-              .height(54.dp)
+              .heightIn(min = 52.dp)
               .minimumInteractiveComponentSize()
-              .bounceClick(enabled = !isSigningIn && activity != null)
               .testTag("google_sign_in_button"),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary,
+              containerColor = tokens.primaryButtonBg,
+              contentColor = Color.White,
+            ),
+            elevation = ButtonDefaults.buttonElevation(
+              defaultElevation = 0.dp,
+              pressedElevation = 0.dp,
             ),
           ) {
             if (isSigningIn) {
               CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(20.dp),
+                color = Color.White,
                 strokeWidth = 2.5.dp,
               )
-              Spacer(Modifier.width(12.dp))
-              Text("Signing in...", style = MaterialTheme.typography.labelLarge)
+              Spacer(Modifier.width(10.dp))
+              Text(
+                text = "Signing in...",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
             } else {
               Icon(
                 imageVector = Icons.Filled.Login,
@@ -171,10 +221,14 @@ fun LoginScreen(
               Text(
                 text = stringResource(R.string.sign_in_with_google),
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
               )
             }
           }
         }
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.weight(1f, fill = true))
       }
     }
   }

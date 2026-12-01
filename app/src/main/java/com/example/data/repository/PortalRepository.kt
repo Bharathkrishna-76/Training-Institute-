@@ -18,6 +18,7 @@ import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.model.TestResult
 import com.example.data.model.UserRole
+import com.example.ui.components.AppUpdateLinkNormalizer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -25,6 +26,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -468,6 +470,9 @@ class PortalRepository(
       batch.update(courseRef, courseUpdates)
       batch.commit().await()
 
+      // Guarantee course Practice/Final question counts are always synchronized
+      runCatching { recomputeCourseQuestionCounts(course.id) }
+
       val modeDesc = when {
         effPractice && effFinal -> "Practice & Final Exam"
         effPractice -> "Practice Test"
@@ -556,6 +561,9 @@ class PortalRepository(
       }
       courseRef.update(courseUpdates).await()
 
+      // Guarantee course Practice/Final question counts are always synchronized
+      runCatching { recomputeCourseQuestionCounts(course.id) }
+
       val modeDesc = when {
         includeInPractice && includeInFinal -> "Both Practice & Final Exam"
         includeInPractice -> "Practice Test"
@@ -574,6 +582,75 @@ class PortalRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, "test_questions")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateTestQuestion(
+    existingQuestion: TestQuestion,
+    course: Course,
+    testMode: TestMode,
+    questionText: String,
+    options: List<String>,
+    correctOptionIndex: Int,
+    includeInPractice: Boolean,
+    includeInFinal: Boolean,
+    actorRole: UserRole,
+    actorName: String,
+  ): Result<Unit> {
+    val cleanQuestion = questionText.trim()
+    val cleanOptions = options.map { it.trim() }
+    val validationError = ExamValidationEngine.validateNewQuestion(cleanQuestion, cleanOptions, correctOptionIndex)
+    if (validationError != null) {
+      return Result.failure(IllegalArgumentException(validationError))
+    }
+    val effPractice = if (!includeInPractice && !includeInFinal) testMode == TestMode.PRACTICE else includeInPractice
+    val effFinal = if (!includeInPractice && !includeInFinal) testMode != TestMode.PRACTICE else includeInFinal
+    val docPath = "test_questions/${existingQuestion.id}"
+    return try {
+      requireUserId()
+      val courseRef = db.collection("courses").document(course.id)
+      val latestCourseSnap = courseRef.get().await()
+      val enrolled = (latestCourseSnap.get("enrolledEmails") as? List<*>)
+        ?.filterIsInstance<String>()
+        ?.take(200)
+        ?: course.enrolledEmails.take(200)
+
+      db.collection("test_questions").document(existingQuestion.id)
+        .update(
+          mapOf(
+            "courseId" to course.id,
+            "courseCode" to course.code.take(30),
+            "testMode" to testMode.name,
+            "includeInPractice" to effPractice,
+            "includeInFinal" to effFinal,
+            "questionText" to cleanQuestion,
+            "options" to cleanOptions,
+            "correctOptionIndex" to correctOptionIndex,
+            "enrolledEmails" to enrolled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      runCatching { recomputeCourseQuestionCounts(course.id) }
+      if (existingQuestion.courseId != course.id && existingQuestion.courseId.isNotBlank()) {
+        runCatching { recomputeCourseQuestionCounts(existingQuestion.courseId) }
+      }
+
+      logActivity(
+        actorRole = actorRole,
+        actorName = actorName,
+        studentId = "",
+        studentEmail = "",
+        action = "EDIT_TEST_QUESTION",
+        details = "Edited MCQ in ${course.code}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
       Result.failure(e)
     }
   }
@@ -1599,6 +1676,35 @@ class PortalRepository(
     )
   }
 
+  suspend fun fetchLatestAppUpdateFromServer(): Result<AppUpdateRelease?> {
+    val docPath = "app_updates/latest"
+    return try {
+      requireUserId()
+      val ref = db.collection("app_updates").document("latest")
+      val snapshot = try {
+        ref.get(Source.SERVER).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        ref.get().await()
+      }
+      val release = if (!snapshot.exists()) {
+        null
+      } else {
+        snapshot.toObject(
+          AppUpdateRelease::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        )
+      }
+      Result.success(release)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.GET, docPath)
+      Result.failure(e)
+    }
+  }
+
   suspend fun publishAppUpdateRelease(
     versionCode: Int,
     versionName: String,
@@ -1612,7 +1718,7 @@ class PortalRepository(
     val cleanVersionName = versionName.trim()
     val cleanTitle = releaseTitle.trim()
     val cleanNotes = releaseNotes.trim()
-    val cleanUrl = downloadUrl.trim()
+    val cleanUrl = AppUpdateLinkNormalizer.normalizeDownloadUrl(downloadUrl)
     val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
 
     if (versionCode !in 1..100000) {
