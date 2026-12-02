@@ -1,6 +1,7 @@
 package com.example.data.firebase
 
 import android.util.Log
+import com.example.BuildConfig
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,16 @@ enum class OperationType(val value: String) {
   WRITE("write"),
 }
 
+internal fun redactEmailForLogs(email: String?): String? {
+  if (email.isNullOrBlank()) return null
+  if (BuildConfig.DEBUG) return email
+  val at = email.indexOf('@')
+  if (at <= 1) return "***"
+  val local = email.substring(0, at)
+  val domain = email.substring(at)
+  return "${local.first()}***${local.last()}$domain"
+}
+
 fun handleFirestoreError(
   exception: Throwable,
   operationType: OperationType,
@@ -27,18 +38,18 @@ fun handleFirestoreError(
       ?: causes.firstOrNull { it !is CancellationException }
       ?: exception
 
-  val currentUser = FirebaseAuth.getInstance().currentUser
+  val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
   val providerInfoList =
     currentUser?.providerData?.map { provider ->
       JSONObject().apply {
         put("providerId", provider.providerId)
-        put("email", provider.email)
+        put("email", redactEmailForLogs(provider.email))
       }
     } ?: emptyList()
 
   val authInfoJson = JSONObject().apply {
-    put("userId", currentUser?.uid)
-    put("email", currentUser?.email)
+    put("userId", if (BuildConfig.DEBUG) currentUser?.uid else currentUser?.uid?.take(6)?.plus("***"))
+    put("email", redactEmailForLogs(currentUser?.email))
     put("emailVerified", currentUser?.isEmailVerified)
     put("tenantId", currentUser?.tenantId)
     put("providerInfo", JSONArray(providerInfoList))

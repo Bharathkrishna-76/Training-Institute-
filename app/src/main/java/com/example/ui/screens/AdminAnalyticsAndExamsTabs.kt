@@ -2099,6 +2099,57 @@ fun AdminGoogleSheetTab(
               Text("Check for Updates Now")
             }
           }
+
+          val apkInviteContext = androidx.compose.ui.platform.LocalContext.current
+          val resolvedInviteUrl = remember(appUpdateRelease?.downloadUrl) {
+            com.example.ui.components.PortalExportHelper.resolveApkInviteUrl(
+              context = apkInviteContext,
+              appUpdateRelease = appUpdateRelease,
+            )
+          }
+          var inviteCopied by remember(resolvedInviteUrl) { mutableStateOf(false) }
+          if (resolvedInviteUrl.isNotBlank()) {
+            val inviteVersion = appUpdateRelease?.versionName?.takeIf { it.isNotBlank() } ?: currentVersionName
+            com.example.ui.components.AdaptiveActionPair(
+              spacing = 8.dp,
+              primary = { actionModifier ->
+                PortalOutlinedActionButton(
+                  onClick = {
+                    com.example.ui.components.PortalExportHelper.shareAppInviteLink(
+                      context = apkInviteContext,
+                      versionName = inviteVersion,
+                      downloadUrl = resolvedInviteUrl,
+                    )
+                  },
+                  accentColor = tokens.tealAccent,
+                  modifier = actionModifier.testTag("admin_share_apk_invite_button"),
+                ) {
+                  Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Invite Share Link", fontWeight = FontWeight.SemiBold)
+                }
+              },
+              secondary = { actionModifier ->
+                PortalSoftActionButton(
+                  onClick = {
+                    if (com.example.ui.components.PortalExportHelper.copyAppInviteLink(apkInviteContext, resolvedInviteUrl)) {
+                      inviteCopied = true
+                    }
+                  },
+                  accentColor = if (inviteCopied) tokens.successText else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = actionModifier.testTag("admin_copy_apk_invite_button"),
+                ) {
+                  Icon(
+                    imageVector = if (inviteCopied) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(if (inviteCopied) "Copied!" else "Copy APK Link")
+                }
+              },
+            )
+          }
         }
       }
       }

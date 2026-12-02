@@ -393,4 +393,98 @@ class ExamValidationEngineTest {
     assertFalse(GitHubReleasesClient.isAllowedGitHubAssetUrl("http://github.com/octocat/repo/releases/download/v6.0/app.apk"))
     assertFalse(GitHubReleasesClient.isAllowedGitHubAssetUrl("https://untrusted.example.com/app.apk"))
   }
+
+  @Test
+  fun studentRecord_perCourseTestSelection_enforcesSelectedCoursesAndLegacyFallback() {
+    val future = System.currentTimeMillis() + 86_400_000L
+    val c1 = Course(id = "c1", code = "CS-101", title = "Kotlin")
+    val c2 = Course(id = "c2", code = "CS-102", title = "Android")
+
+    // Staff selected only c1 for Practice and only c2 for Final
+    val scopedStudent = StudentRecord(
+      id = "s1",
+      active = true,
+      licenseExpiryMillis = future,
+      assignedCourseIds = listOf("c1", "c2"),
+      practiceTestEnabled = true,
+      finalTestEnabled = true,
+      reexamEnabled = true,
+      practiceTestCourseIds = listOf("c1"),
+      finalTestCourseIds = listOf("c2"),
+      reexamCourseIds = listOf("c2"),
+    )
+
+    assertTrue(scopedStudent.isCourseAllowedForTest("c1", TestMode.PRACTICE))
+    assertFalse(scopedStudent.isCourseAllowedForTest("c2", TestMode.PRACTICE))
+    assertFalse(scopedStudent.isCourseAllowedForTest("c1", TestMode.FINAL))
+    assertTrue(scopedStudent.isCourseAllowedForTest("c2", TestMode.FINAL))
+    assertFalse(scopedStudent.isCourseAllowedForTest("c1", TestMode.REEXAM))
+    assertTrue(scopedStudent.isCourseAllowedForTest("c2", TestMode.REEXAM))
+
+    assertNull(ExamValidationEngine.validateExamStart(scopedStudent, c1, TestMode.PRACTICE))
+    assertNotNull(ExamValidationEngine.validateExamStart(scopedStudent, c2, TestMode.PRACTICE))
+    assertNotNull(ExamValidationEngine.validateExamStart(scopedStudent, c1, TestMode.FINAL))
+    assertNull(ExamValidationEngine.validateExamStart(scopedStudent, c2, TestMode.FINAL))
+    assertNotNull(ExamValidationEngine.validateExamStart(scopedStudent, c1, TestMode.REEXAM))
+    assertNull(ExamValidationEngine.validateExamStart(scopedStudent, c2, TestMode.REEXAM))
+
+    // Test assignment validation requires at least 1 selected course when enabled
+    val missingCourseErr = ExamValidationEngine.validateTestAssignment(
+      practiceEnabled = true,
+      finalEnabled = false,
+      practiceQty = 5,
+      practiceTimeMin = 15,
+      finalQty = 0,
+      finalTimeMin = 0,
+      passingScorePercent = 60,
+      maxPracticeBank = 10,
+      maxFinalBank = 10,
+      assignedCourseCount = 2,
+      selectedPracticeCourseCount = 0,
+    )
+    assertNotNull(missingCourseErr)
+    assertTrue(missingCourseErr!!.contains("Select at least 1 course", ignoreCase = true))
+
+    // Course scope codec round-trip for live Firestore activity_logs fallback
+    val encoded = StudentRecord.encodeCourseScopeLog(
+      practiceIds = listOf("c1"),
+      finalIds = listOf("c2"),
+      reexamIds = emptyList(),
+    )
+    val decoded = StudentRecord.decodeCourseScopeLog(encoded)
+    assertNotNull(decoded)
+    assertEquals(listOf("c1"), decoded!!.first)
+    assertEquals(listOf("c2"), decoded.second)
+    assertEquals(emptyList<String>(), decoded.third)
+  }
+
+  @Test
+  fun buildRandomizedExam_producesUniqueRandomQuestionAndOptionSequencesAcrossStudents() {
+    val bank = (1..12).map { i ->
+      TestQuestion(
+        id = "q$i",
+        questionText = "Question $i?",
+        options = listOf("Correct-$i", "WrongA-$i", "WrongB-$i", "WrongC-$i"),
+        correctOptionIndex = 0,
+      )
+    }
+
+    val sequences = (1..8).map { attempt ->
+      val exam = ExamValidationEngine.buildRandomizedExam(
+        rawQuestions = bank,
+        maxQty = 0,
+        seed = null,
+        studentEntropyKey = "student_$attempt|c1|FINAL",
+      )
+      assertEquals(12, exam.size)
+      exam.forEach { item ->
+        assertEquals(4, item.shuffledOptions.size)
+        assertTrue(item.shuffledOptions[item.correctShuffledIndex].startsWith("Correct-"))
+      }
+      exam.map { it.questionId }
+    }
+
+    // With 12! (~479M) permutations and CSPRNG, 8 runs must produce multiple distinct question sequences
+    assertTrue("Expected randomized question sequences across students", sequences.toSet().size >= 6)
+  }
 }

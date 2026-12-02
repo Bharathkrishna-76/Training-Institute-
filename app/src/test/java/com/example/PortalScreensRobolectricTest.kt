@@ -22,6 +22,8 @@ import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
+import com.example.data.model.EmailValidationResult
+import com.example.data.model.EmailValidator
 import com.example.data.model.ExamAutoValidationReport
 import com.example.data.model.MaterialFileType
 import com.example.data.model.RandomizedMcqQuestion
@@ -1481,5 +1483,288 @@ class PortalScreensRobolectricTest {
       .performScrollToNode(hasTestTag("pending_refresh_role_button"))
     composeTestRule.onNodeWithTag("pending_refresh_role_button").performClick()
     assertTrue(refreshed)
+  }
+
+  @Test
+  fun `email validator rejects invalid formats spaces bad tlds duplicates and flags common typos`() {
+    // Valid emails
+    val valid = EmailValidator.validate("  Aarav.Sharma+batch1@Gmail.COM ")
+    assertTrue(valid is EmailValidationResult.Valid)
+    assertEquals("aarav.sharma+batch1@gmail.com", (valid as EmailValidationResult.Valid).normalizedEmail)
+
+    val validCustomDomain = EmailValidator.validate("faculty@mit-training.edu.in")
+    assertTrue(validCustomDomain is EmailValidationResult.Valid)
+
+    // Invalid emails
+    assertTrue(EmailValidator.validate("") is EmailValidationResult.Empty)
+    assertTrue(EmailValidator.validate("plainusername") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("user@gmail") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("user@gmail.c") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("user@@gmail.com") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("john doe@gmail.com") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("user..name@gmail.com") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate(".user@gmail.com") is EmailValidationResult.Invalid)
+    assertTrue(EmailValidator.validate("user@.gmail.com") is EmailValidationResult.Invalid)
+
+    // Common domain typo detection with one-tap suggestion
+    val typo = EmailValidator.validate("priya@gmial.com")
+    assertTrue(typo is EmailValidationResult.Invalid)
+    assertEquals("priya@gmail.com", (typo as EmailValidationResult.Invalid).suggestedEmail)
+
+    // Duplicate detection
+    val duplicate = EmailValidator.validate(
+      rawInput = "Staff@Gmail.com",
+      existingEmails = setOf("staff@gmail.com"),
+      duplicateMessage = "Already registered",
+    )
+    assertTrue(duplicate is EmailValidationResult.Invalid)
+    assertEquals("Already registered", (duplicate as EmailValidationResult.Invalid).message)
+  }
+
+  @Test
+  fun `student editor dialog blocks invalid email and offers one-tap typo fix before saving`() {
+    var submittedEmail = ""
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        StudentEditorDialog(
+          existingStudent = null,
+          availableCourses = emptyList(),
+          existingStudentEmails = setOf("taken@gmail.com"),
+          onConfirm = { _, email, _, _, _, _, _, _ -> submittedEmail = email },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_name_input").performTextInput("Priya Nair")
+    composeTestRule.onNodeWithTag("student_email_input").performTextInput("priya@gmial.com")
+    composeTestRule.waitForIdle()
+
+    // Shows invalid icon & typo suggestion chip, and blocks submission
+    composeTestRule.onNodeWithTag("student_email_invalid_icon", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("student_email_typo_suggestion").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_student_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("", submittedEmail)
+
+    // Tapping typo suggestion fixes email, shows valid check icon, and allows saving
+    composeTestRule.onNodeWithTag("student_email_typo_suggestion").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_email_valid_icon", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_student_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("priya@gmail.com", submittedEmail)
+  }
+
+  @Test
+  fun `add staff dialog rejects duplicate or malformed staff email in real time`() {
+    var submittedEmail = ""
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        AddStaffDialog(
+          existingStaffEmails = setOf("existing@gmail.com"),
+          onConfirm = { _, email, _, _ -> submittedEmail = email },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("staff_name_input").performTextInput("Rohan Verma")
+    composeTestRule.onNodeWithTag("staff_email_input").performTextInput("existing@gmail.com")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("staff_email_invalid_icon", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_staff_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("", submittedEmail)
+  }
+
+  @Test
+  fun `student and staff dialogs block cross-role emails and super admin email`() {
+    // 1. StudentEditorDialog rejects an email already registered as Staff
+    var studentSaved = false
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        StudentEditorDialog(
+          existingStudent = null,
+          availableCourses = emptyList(),
+          existingStaffEmails = setOf("faculty.member@gmail.com"),
+          onConfirm = { _, _, _, _, _, _, _, _ -> studentSaved = true },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_name_input").performTextInput("Test User")
+    composeTestRule.onNodeWithTag("student_email_input").performTextInput("faculty.member@gmail.com")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("student_email_invalid_icon", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_student_button").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(studentSaved)
+
+    // 2. EmailValidator also blocks Student email when adding Staff, and blocks Super Admin email
+    val staffConflict = EmailValidator.validate(
+      rawInput = "enrolled.student@gmail.com",
+      conflictingEmails = setOf("enrolled.student@gmail.com"),
+      conflictMessage = "This email ID is already enrolled as a Student. Staff and Student cannot share the same email.",
+    )
+    assertTrue(staffConflict is EmailValidationResult.Invalid)
+    assertTrue((staffConflict as EmailValidationResult.Invalid).message.contains("Student"))
+
+    val superAdminConflict = EmailValidator.validate("echo.cloud76@gmail.com")
+    assertTrue(superAdminConflict is EmailValidationResult.Invalid)
+    assertTrue((superAdminConflict as EmailValidationResult.Invalid).message.contains("Super Admin"))
+  }
+
+  @Test
+  fun `configure student tests dialog lets staff select specific courses for practice and final exams`() {
+    val c1 = Course(id = "c1", code = "CS-101", title = "Kotlin", practiceQuestionCount = 10L, finalQuestionCount = 10L)
+    val c2 = Course(id = "c2", code = "CS-102", title = "Android", practiceQuestionCount = 8L, finalQuestionCount = 8L)
+    val student = StudentRecord(
+      id = "s1",
+      fullName = "Arjun Rao",
+      email = "arjun@gmail.com",
+      assignedCourseIds = listOf("c1", "c2"),
+      active = true,
+      practiceTestEnabled = true,
+      finalTestEnabled = true,
+      licenseExpiryMillis = System.currentTimeMillis() + 30L * 86_400_000L,
+    )
+    var savedPracticeCourses: List<String> = emptyList()
+    var savedFinalCourses: List<String> = emptyList()
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        ConfigureStudentTestsDialog(
+          student = student,
+          assignedCourses = listOf(c1, c2),
+          onConfirmWithCourses = { _, _, _, _, _, _, _, _, _, pCourses, fCourses, _ ->
+            savedPracticeCourses = pCourses
+            savedFinalCourses = fCourses
+          },
+          onDismiss = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Deselect c2 from Practice and deselect c1 from Final
+    composeTestRule.onNodeWithTag("practice_course_chip_c2").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("final_course_chip_c1").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("save_student_test_config_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf("c1"), savedPracticeCourses)
+    assertEquals(listOf("c2"), savedFinalCourses)
+  }
+
+  @Test
+  fun `student tests tab shows only courses selected by staff for each exam mode`() {
+    val c1 = Course(id = "c1", code = "CS-101", title = "Kotlin", practiceQuestionCount = 5L, finalQuestionCount = 5L)
+    val c2 = Course(id = "c2", code = "CS-102", title = "Android", practiceQuestionCount = 5L, finalQuestionCount = 5L)
+    val student = StudentRecord(
+      id = "s1",
+      fullName = "Riya Patel",
+      email = "riya@gmail.com",
+      assignedCourseIds = listOf("c1", "c2"),
+      licenseExpiryMillis = System.currentTimeMillis() + 30L * 86_400_000L,
+      active = true,
+      practiceTestEnabled = true,
+      finalTestEnabled = true,
+      practiceTestCourseIds = listOf("c1"),
+      finalTestCourseIds = listOf("c2"),
+    )
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        StudentTestsTab(
+          studentRecord = student,
+          courses = listOf(c1, c2),
+          onStartExam = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("student_tests_lazy_list")
+      .performScrollToNode(hasTestTag("start_practice_c1"))
+    composeTestRule.onNodeWithTag("start_practice_c1").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("start_final_c1").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("student_tests_lazy_list")
+      .performScrollToNode(hasTestTag("start_final_c2"))
+    composeTestRule.onNodeWithTag("start_final_c2").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("start_practice_c2").assertDoesNotExist()
+  }
+
+  @Test
+  fun `online mcq exam dialog reveals correct answer on every practice question but never in final exam`() {
+    val course = Course(id = "c1", code = "CS-101", title = "Kotlin")
+    val q = RandomizedMcqQuestion(
+      questionId = "q1",
+      questionText = "Which keyword declares an immutable variable?",
+      shuffledOptions = listOf("var", "val", "mutable", "let"),
+      correctShuffledIndex = 1,
+    )
+
+    // Practice Test with wrong option (0 = "var") chosen -> immediately reveals correct answer "B. val"
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        OnlineMcqExamDialog(
+          examSessionState = ExamSessionState.InProgress(
+            course = course,
+            testMode = TestMode.PRACTICE,
+            questions = listOf(q),
+            currentIndex = 0,
+            selectedAnswers = mapOf(0 to 0),
+            startedAtMillis = System.currentTimeMillis(),
+            timeLimitMinutes = 10,
+          ),
+          onSelectAnswer = { _, _ -> },
+          onGoToQuestion = {},
+          onSubmitExam = {},
+          onClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("practice_answer_reveal_banner").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Correct Answer: B. val").assertIsDisplayed()
+  }
+
+  @Test
+  fun `online mcq exam dialog hides answer reveal banner during final exam`() {
+    val course = Course(id = "c1", code = "CS-101", title = "Kotlin")
+    val q = RandomizedMcqQuestion(
+      questionId = "q1",
+      questionText = "Which keyword declares an immutable variable?",
+      shuffledOptions = listOf("var", "val", "mutable", "let"),
+      correctShuffledIndex = 1,
+    )
+
+    composeTestRule.setContent {
+      LearningPortalTheme {
+        OnlineMcqExamDialog(
+          examSessionState = ExamSessionState.InProgress(
+            course = course,
+            testMode = TestMode.FINAL,
+            questions = listOf(q),
+            currentIndex = 0,
+            selectedAnswers = mapOf(0 to 0),
+            startedAtMillis = System.currentTimeMillis(),
+            timeLimitMinutes = 30,
+          ),
+          onSelectAnswer = { _, _ -> },
+          onGoToQuestion = {},
+          onSubmitExam = {},
+          onClose = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("practice_answer_reveal_banner").assertDoesNotExist()
   }
 }

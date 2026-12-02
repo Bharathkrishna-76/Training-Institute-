@@ -339,8 +339,8 @@ class GoogleDriveRepository {
   ): Result<File> = withContext(Dispatchers.IO) {
     try {
       val materialsDir = File(context.cacheDir, "materials").apply { mkdirs() }
-      val safeName = material.fileName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
-      val targetFile = File(materialsDir, "${material.id}_$safeName")
+      val targetFile = resolveSafeMaterialCacheFile(materialsDir, material.id, material.fileName)
+        ?: return@withContext Result.failure(SecurityException("Invalid material cache file path."))
 
       if (targetFile.exists() && targetFile.length() > 0L) {
         return@withContext Result.success(targetFile)
@@ -351,7 +351,13 @@ class GoogleDriveRepository {
           "https://www.googleapis.com/drive/v3/files/${material.driveFileId}?alt=media"
         material.driveFileId.isNotBlank() ->
           "https://drive.google.com/uc?export=download&id=${material.driveFileId}"
-        else -> material.downloadUrl
+        else -> material.downloadUrl.trim()
+      }
+
+      if (!downloadEndpoint.startsWith("https://", ignoreCase = true)) {
+        return@withContext Result.failure(
+          SecurityException("Blocked non-HTTPS material download URL.")
+        )
       }
 
       val requestBuilder = Request.Builder().url(downloadEndpoint).get()
@@ -359,25 +365,47 @@ class GoogleDriveRepository {
         requestBuilder.header("Authorization", "Bearer $accessToken")
       }
 
-      client.newCall(requestBuilder.build()).execute().use { response ->
-        if (!response.isSuccessful) {
-          return@withContext Result.failure(
-            IllegalStateException("Download failed with HTTP ${response.code}")
-          )
-        }
-        val contentType = response.header("Content-Type").orEmpty()
-        if (contentType.contains("text/html", ignoreCase = true)) {
-          return@withContext Result.failure(
-            IllegalStateException("File requires browser preview in Google Drive")
-          )
-        }
-        val body = response.body
-          ?: return@withContext Result.failure(IllegalStateException("Empty download body"))
-        body.byteStream().use { input ->
-          FileOutputStream(targetFile).use { output ->
-            input.copyTo(output)
+      val partFile = File(materialsDir, "${targetFile.name}.part")
+      try {
+        client.newCall(requestBuilder.build()).execute().use { response ->
+          if (!response.isSuccessful) {
+            return@withContext Result.failure(
+              IllegalStateException("Download failed with HTTP ${response.code}")
+            )
+          }
+          val contentType = response.header("Content-Type").orEmpty()
+          if (contentType.contains("text/html", ignoreCase = true)) {
+            return@withContext Result.failure(
+              IllegalStateException("File requires browser preview in Google Drive")
+            )
+          }
+          val body = response.body
+            ?: return@withContext Result.failure(IllegalStateException("Empty download body"))
+          val maxBytes = 100L * 1024L * 1024L
+          body.byteStream().use { input ->
+            FileOutputStream(partFile).use { output ->
+              val buf = ByteArray(16 * 1024)
+              var total = 0L
+              while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                  throw IllegalStateException("Study material exceeds maximum cache size limit (100 MB).")
+                }
+                output.write(buf, 0, read)
+              }
+              output.flush()
+            }
           }
         }
+        if (!partFile.renameTo(targetFile)) {
+          partFile.copyTo(targetFile, overwrite = true)
+          partFile.delete()
+        }
+      } catch (e: Exception) {
+        partFile.delete()
+        throw e
       }
 
       Result.success(targetFile)
@@ -386,6 +414,30 @@ class GoogleDriveRepository {
     } catch (e: Exception) {
       Result.failure(e)
     }
+  }
+
+  internal fun resolveSafeMaterialCacheFile(
+    materialsDir: File,
+    materialId: String,
+    fileName: String,
+  ): File? {
+    val safeId = materialId
+      .replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+      .replace(Regex("\\.{2,}"), "_")
+      .trim('.')
+      .ifBlank { "mat" }
+      .take(64)
+    val safeName = fileName
+      .replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+      .replace(Regex("\\.{2,}"), "_")
+      .trim('.')
+      .ifBlank { "material.pdf" }
+      .take(120)
+    val candidate = File(materialsDir, "${safeId}_$safeName")
+    val canonicalDir = runCatching { materialsDir.canonicalPath }.getOrNull() ?: return null
+    val canonicalCandidate = runCatching { candidate.canonicalPath }.getOrNull() ?: return null
+    if (!canonicalCandidate.startsWith(canonicalDir + File.separator)) return null
+    return candidate
   }
 
   suspend fun copyCachedFileToUri(
@@ -554,7 +606,13 @@ class GoogleDriveRepository {
     val courseMap = courses.associateBy { it.id }
     val sb = StringBuilder()
     fun esc(v: Any?): String {
-      val s = v?.toString().orEmpty().replace("\"", "\"\"")
+      val raw = v?.toString().orEmpty()
+      val neutralized = if (raw.isNotEmpty() && raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+        "'$raw"
+      } else {
+        raw
+      }
+      val s = neutralized.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
       return "\"$s\""
     }
 

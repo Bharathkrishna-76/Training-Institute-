@@ -23,16 +23,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
@@ -64,10 +67,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Course
+import com.example.data.model.EmailValidationResult
+import com.example.data.model.EmailValidator
 import com.example.data.model.ExamValidationEngine
 import com.example.data.model.McqBulkParserEngine
 import com.example.data.model.ParsedMcq
@@ -189,6 +196,8 @@ fun CreateCourseDialog(
 fun StudentEditorDialog(
   existingStudent: StudentRecord?,
   availableCourses: List<Course>,
+  existingStudentEmails: Set<String> = emptySet(),
+  existingStaffEmails: Set<String> = emptySet(),
   onConfirm: (
     fullName: String,
     email: String,
@@ -201,8 +210,11 @@ fun StudentEditorDialog(
   ) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var fullName by remember { mutableStateOf(existingStudent?.fullName.orEmpty()) }
   var email by remember { mutableStateOf(existingStudent?.email.orEmpty()) }
+  var emailTouched by remember { mutableStateOf(existingStudent != null) }
+  var submitAttempted by remember { mutableStateOf(false) }
   var phone by remember { mutableStateOf(existingStudent?.phone.orEmpty()) }
   var batchName by remember { mutableStateOf(existingStudent?.batchName ?: "Morning Batch") }
   var enrollmentNumber by remember {
@@ -225,6 +237,24 @@ fun StudentEditorDialog(
   }
   var showDatePicker by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
+
+  val emailValidation = remember(email, existingStudentEmails, existingStaffEmails) {
+    EmailValidator.validate(
+      rawInput = email,
+      existingEmails = existingStudentEmails,
+      duplicateMessage = "This email ID is already enrolled as a student",
+      conflictingEmails = existingStaffEmails,
+      conflictMessage = "This email ID is already registered as Staff. Student and Staff cannot share the same email.",
+      reservedMessage = "Super Admin email cannot be enrolled as a Student",
+    )
+  }
+  val showEmailError = (emailTouched || submitAttempted) &&
+    (emailValidation is EmailValidationResult.Invalid || (submitAttempted && emailValidation is EmailValidationResult.Empty))
+  val emailErrorText = when (emailValidation) {
+    is EmailValidationResult.Invalid -> emailValidation.message
+    EmailValidationResult.Empty -> if (submitAttempted) "Student Google email is required" else null
+    is EmailValidationResult.Valid -> null
+  }
 
   if (showDatePicker) {
     val pickerState = rememberDatePickerState(initialSelectedDateMillis = expiryMillis)
@@ -267,15 +297,72 @@ fun StudentEditorDialog(
         )
         OutlinedTextField(
           value = email,
-          onValueChange = { email = it; error = null },
+          onValueChange = {
+            email = it
+            emailTouched = true
+            error = null
+          },
           label = { Text("Student Google Email") },
           placeholder = { Text("student@gmail.com") },
-          supportingText = { Text("Must match the exact Google email used to sign in.") },
+          isError = showEmailError,
+          keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Next,
+          ),
+          trailingIcon = {
+            when {
+              emailValidation is EmailValidationResult.Valid -> Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = "Valid email ID",
+                tint = tokens.successText,
+                modifier = Modifier.testTag("student_email_valid_icon"),
+              )
+              showEmailError -> Icon(
+                imageVector = Icons.Filled.Error,
+                contentDescription = "Invalid email ID",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("student_email_invalid_icon"),
+              )
+            }
+          },
+          supportingText = {
+            when {
+              showEmailError && emailErrorText != null -> Text(
+                text = emailErrorText,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("student_email_error_text"),
+              )
+              emailValidation is EmailValidationResult.Valid -> Text(
+                text = "Verified valid email ID",
+                color = tokens.successText,
+              )
+              else -> Text("Must match the exact Google email used to sign in.")
+            }
+          },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("student_email_input"),
         )
+        val suggestedStudentEmail = (emailValidation as? EmailValidationResult.Invalid)?.suggestedEmail
+        if (suggestedStudentEmail != null) {
+          AssistChip(
+            onClick = {
+              email = suggestedStudentEmail
+              emailTouched = true
+              error = null
+            },
+            label = { Text("Use $suggestedStudentEmail") },
+            leadingIcon = {
+              Icon(
+                imageVector = Icons.Filled.AutoFixHigh,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            modifier = Modifier.testTag("student_email_typo_suggestion"),
+          )
+        }
         OutlinedTextField(
           value = enrollmentNumber,
           onValueChange = { enrollmentNumber = it; error = null },
@@ -397,15 +484,16 @@ fun StudentEditorDialog(
     confirmButton = {
       Button(
         onClick = {
-          val cleanEmail = PortalRepository.normalizeEmail(email)
+          submitAttempted = true
+          emailTouched = true
           when {
             fullName.trim().length < 2 -> error = "Name must be at least 2 characters"
-            !cleanEmail.contains("@") || cleanEmail.startsWith("@") || cleanEmail.endsWith("@") ->
-              error = "Valid Google email is required"
+            emailValidation is EmailValidationResult.Empty -> error = "Student Google email is required"
+            emailValidation is EmailValidationResult.Invalid -> error = emailValidation.message
             enrollmentNumber.trim().isBlank() -> error = "Enrollment number is required"
-            else -> onConfirm(
+            emailValidation is EmailValidationResult.Valid -> onConfirm(
               fullName.trim(),
-              cleanEmail,
+              emailValidation.normalizedEmail,
               phone.trim(),
               batchName.trim(),
               enrollmentNumber.trim(),
@@ -789,14 +877,37 @@ fun UploadMaterialDialog(
 
 @Composable
 fun AddStaffDialog(
+  existingStaffEmails: Set<String> = emptySet(),
+  existingStudentEmails: Set<String> = emptySet(),
   onConfirm: (fullName: String, email: String, department: String, designation: String) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
   var fullName by remember { mutableStateOf("") }
   var email by remember { mutableStateOf("") }
+  var emailTouched by remember { mutableStateOf(false) }
+  var submitAttempted by remember { mutableStateOf(false) }
   var department by remember { mutableStateOf("Computer Science") }
   var designation by remember { mutableStateOf("Faculty Instructor") }
   var error by remember { mutableStateOf<String?>(null) }
+
+  val emailValidation = remember(email, existingStaffEmails, existingStudentEmails) {
+    EmailValidator.validate(
+      rawInput = email,
+      existingEmails = existingStaffEmails,
+      duplicateMessage = "This email ID is already in the Staff roster",
+      conflictingEmails = existingStudentEmails,
+      conflictMessage = "This email ID is already enrolled as a Student. Staff and Student cannot share the same email.",
+      reservedMessage = "Super Admin email cannot be added as Staff",
+    )
+  }
+  val showEmailError = (emailTouched || submitAttempted) &&
+    (emailValidation is EmailValidationResult.Invalid || (submitAttempted && emailValidation is EmailValidationResult.Empty))
+  val emailErrorText = when (emailValidation) {
+    is EmailValidationResult.Invalid -> emailValidation.message
+    EmailValidationResult.Empty -> if (submitAttempted) "Staff Google email is required" else null
+    is EmailValidationResult.Valid -> null
+  }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -816,15 +927,72 @@ fun AddStaffDialog(
         )
         OutlinedTextField(
           value = email,
-          onValueChange = { email = it; error = null },
+          onValueChange = {
+            email = it
+            emailTouched = true
+            error = null
+          },
           label = { Text("Staff Google Email") },
           placeholder = { Text("faculty@gmail.com") },
-          supportingText = { Text("Must match the exact Google email used to sign in.") },
+          isError = showEmailError,
+          keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Next,
+          ),
+          trailingIcon = {
+            when {
+              emailValidation is EmailValidationResult.Valid -> Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = "Valid email ID",
+                tint = tokens.successText,
+                modifier = Modifier.testTag("staff_email_valid_icon"),
+              )
+              showEmailError -> Icon(
+                imageVector = Icons.Filled.Error,
+                contentDescription = "Invalid email ID",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("staff_email_invalid_icon"),
+              )
+            }
+          },
+          supportingText = {
+            when {
+              showEmailError && emailErrorText != null -> Text(
+                text = emailErrorText,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("staff_email_error_text"),
+              )
+              emailValidation is EmailValidationResult.Valid -> Text(
+                text = "Verified valid email ID",
+                color = tokens.successText,
+              )
+              else -> Text("Must match the exact Google email used to sign in.")
+            }
+          },
           singleLine = true,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("staff_email_input"),
         )
+        val suggestedStaffEmail = (emailValidation as? EmailValidationResult.Invalid)?.suggestedEmail
+        if (suggestedStaffEmail != null) {
+          AssistChip(
+            onClick = {
+              email = suggestedStaffEmail
+              emailTouched = true
+              error = null
+            },
+            label = { Text("Use $suggestedStaffEmail") },
+            leadingIcon = {
+              Icon(
+                imageVector = Icons.Filled.AutoFixHigh,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            modifier = Modifier.testTag("staff_email_typo_suggestion"),
+          )
+        }
         OutlinedTextField(
           value = department,
           onValueChange = { department = it; error = null },
@@ -847,14 +1015,16 @@ fun AddStaffDialog(
     confirmButton = {
       Button(
         onClick = {
-          val cleanEmail = PortalRepository.normalizeEmail(email)
+          submitAttempted = true
+          emailTouched = true
           when {
             fullName.trim().length < 2 -> error = "Staff name must be at least 2 characters"
-            !cleanEmail.contains("@") || cleanEmail.startsWith("@") || cleanEmail.endsWith("@") ->
-              error = "Valid Google email is required"
+            emailValidation is EmailValidationResult.Empty -> error = "Staff Google email is required"
+            emailValidation is EmailValidationResult.Invalid -> error = emailValidation.message
             department.trim().isBlank() -> error = "Department is required"
             designation.trim().isBlank() -> error = "Designation is required"
-            else -> onConfirm(fullName.trim(), cleanEmail, department.trim(), designation.trim())
+            emailValidation is EmailValidationResult.Valid ->
+              onConfirm(fullName.trim(), emailValidation.normalizedEmail, department.trim(), designation.trim())
           }
         },
         modifier = Modifier.testTag("save_staff_button"),
@@ -1839,15 +2009,63 @@ fun ConfigureStudentTestsDialog(
     passingScorePercent: Int,
     practiceAllowMultiple: Boolean,
     reexamEnabled: Boolean,
-  ) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+  onConfirmWithCourses: ((
+    practiceEnabled: Boolean,
+    finalEnabled: Boolean,
+    practiceQty: Int,
+    practiceTimeMin: Int,
+    finalQty: Int,
+    finalTimeMin: Int,
+    passingScorePercent: Int,
+    practiceAllowMultiple: Boolean,
+    reexamEnabled: Boolean,
+    practiceCourseIds: List<String>,
+    finalCourseIds: List<String>,
+    reexamCourseIds: List<String>,
+  ) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
-  val maxPracticeBank = remember(assignedCourses) {
-    assignedCourses.maxOfOrNull { it.practiceQuestionCount.toInt() } ?: 0
+  val assignedIds = remember(assignedCourses) { assignedCourses.map { it.id } }
+  val assignedIdSet = remember(assignedIds) { assignedIds.toSet() }
+
+  val selectedPracticeCourseIds = remember(student.id, assignedIds) {
+    mutableStateListOf<String>().apply {
+      val initial = student.practiceTestCourseIds
+        ?.filter { it in assignedIdSet }
+        ?.distinct()
+        ?: assignedIds
+      addAll(initial)
+    }
   }
-  val maxFinalBank = remember(assignedCourses) {
-    assignedCourses.maxOfOrNull { it.finalQuestionCount.toInt() } ?: 0
+  val selectedFinalCourseIds = remember(student.id, assignedIds) {
+    mutableStateListOf<String>().apply {
+      val initial = student.finalTestCourseIds
+        ?.filter { it in assignedIdSet }
+        ?.distinct()
+        ?: assignedIds
+      addAll(initial)
+    }
   }
+  val selectedReexamCourseIds = remember(student.id, assignedIds) {
+    mutableStateListOf<String>().apply {
+      val initial = student.reexamCourseIds
+        ?.filter { it in assignedIdSet }
+        ?.distinct()
+        ?: assignedIds
+      addAll(initial)
+    }
+  }
+
+  val maxPracticeBank = assignedCourses
+    .filter { it.id in selectedPracticeCourseIds }
+    .maxOfOrNull { it.practiceQuestionCount.toInt() } ?: 0
+  val maxFinalBank = assignedCourses
+    .filter { it.id in selectedFinalCourseIds }
+    .maxOfOrNull { it.finalQuestionCount.toInt() } ?: 0
+  val maxReexamBank = assignedCourses
+    .filter { it.id in selectedReexamCourseIds }
+    .maxOfOrNull { it.finalQuestionCount.toInt() } ?: 0
 
   var practiceEnabled by remember(student.id) { mutableStateOf(student.practiceTestEnabled) }
   var practiceQtyText by remember(student.id) {
@@ -1880,7 +2098,7 @@ fun ConfigureStudentTestsDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
-          text = "Select maximum random questions to sample from the question bank (0 = all created questions) and set the countdown time limit in minutes (0 = untimed).",
+          text = "Select which assigned course(s) this student should take each test for, set max random questions (0 = all), and configure countdown timers.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1903,16 +2121,51 @@ fun ConfigureStudentTestsDialog(
               Column(modifier = Modifier.weight(1f)) {
                 Text("Practice Test", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                  text = "Bank max across assigned courses: $maxPracticeBank Qs",
+                  text = "Bank max in selected course(s): $maxPracticeBank Qs",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               Switch(
                 checked = practiceEnabled,
-                onCheckedChange = { practiceEnabled = it; error = null },
+                onCheckedChange = { enabled ->
+                  practiceEnabled = enabled
+                  if (enabled && selectedPracticeCourseIds.isEmpty() && assignedIds.isNotEmpty()) {
+                    selectedPracticeCourseIds.addAll(assignedIds)
+                  }
+                  error = null
+                },
                 modifier = Modifier.testTag("dialog_practice_switch"),
               )
+            }
+
+            if (assignedCourses.isNotEmpty()) {
+              Text(
+                text = "Select Course(s) for Practice Test (${selectedPracticeCourseIds.size}/${assignedCourses.size})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                assignedCourses.forEach { course ->
+                  val isSelected = course.id in selectedPracticeCourseIds
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                      if (isSelected) selectedPracticeCourseIds.remove(course.id)
+                      else selectedPracticeCourseIds.add(course.id)
+                      error = null
+                    },
+                    leadingIcon = if (isSelected) {
+                      { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("${course.code} (${course.practiceQuestionCount} Qs)") },
+                    modifier = Modifier.testTag("practice_course_chip_${course.id}"),
+                  )
+                }
+              }
             }
 
             OutlinedTextField(
@@ -2005,16 +2258,51 @@ fun ConfigureStudentTestsDialog(
               Column(modifier = Modifier.weight(1f)) {
                 Text("Final Completion Exam", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                  text = "Bank max across assigned courses: $maxFinalBank Qs",
+                  text = "Bank max in selected course(s): $maxFinalBank Qs",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               Switch(
                 checked = finalEnabled,
-                onCheckedChange = { finalEnabled = it; error = null },
+                onCheckedChange = { enabled ->
+                  finalEnabled = enabled
+                  if (enabled && selectedFinalCourseIds.isEmpty() && assignedIds.isNotEmpty()) {
+                    selectedFinalCourseIds.addAll(assignedIds)
+                  }
+                  error = null
+                },
                 modifier = Modifier.testTag("dialog_final_switch"),
               )
+            }
+
+            if (assignedCourses.isNotEmpty()) {
+              Text(
+                text = "Select Course(s) for Final Exam (${selectedFinalCourseIds.size}/${assignedCourses.size})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                assignedCourses.forEach { course ->
+                  val isSelected = course.id in selectedFinalCourseIds
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                      if (isSelected) selectedFinalCourseIds.remove(course.id)
+                      else selectedFinalCourseIds.add(course.id)
+                      error = null
+                    },
+                    leadingIcon = if (isSelected) {
+                      { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("${course.code} (${course.finalQuestionCount} Qs)") },
+                    modifier = Modifier.testTag("final_course_chip_${course.id}"),
+                  )
+                }
+              }
             }
 
             OutlinedTextField(
@@ -2124,26 +2412,64 @@ fun ConfigureStudentTestsDialog(
           shape = MaterialTheme.shapes.medium,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Allow Reexamination", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-              Text(
-                text = "For low-score students to retake Final Exam (${student.reexamAttemptsUsed} taken)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Allow Reexamination", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                  text = "For low-score students to retake Final Exam (${student.reexamAttemptsUsed} taken)",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = reexamEnabled,
+                onCheckedChange = { enabled ->
+                  reexamEnabled = enabled
+                  if (enabled && selectedReexamCourseIds.isEmpty() && assignedIds.isNotEmpty()) {
+                    selectedReexamCourseIds.addAll(assignedIds)
+                  }
+                  error = null
+                },
+                modifier = Modifier.testTag("dialog_reexam_switch"),
               )
             }
-            Switch(
-              checked = reexamEnabled,
-              onCheckedChange = { reexamEnabled = it },
-              modifier = Modifier.testTag("dialog_reexam_switch"),
-            )
+
+            if (assignedCourses.isNotEmpty()) {
+              Text(
+                text = "Select Course(s) for Reexamination (${selectedReexamCourseIds.size}/${assignedCourses.size})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                assignedCourses.forEach { course ->
+                  val isSelected = course.id in selectedReexamCourseIds
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                      if (isSelected) selectedReexamCourseIds.remove(course.id)
+                      else selectedReexamCourseIds.add(course.id)
+                      error = null
+                    },
+                    leadingIcon = if (isSelected) {
+                      { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("${course.code} (${course.finalQuestionCount} Qs)") },
+                    modifier = Modifier.testTag("reexam_course_chip_${course.id}"),
+                  )
+                }
+              }
+            }
           }
         }
 
@@ -2174,21 +2500,47 @@ fun ConfigureStudentTestsDialog(
             passingScorePercent = passPct,
             maxPracticeBank = maxPracticeBank,
             maxFinalBank = maxFinalBank,
+            assignedCourseCount = assignedCourses.size,
+            selectedPracticeCourseCount = selectedPracticeCourseIds.size,
+            selectedFinalCourseCount = selectedFinalCourseIds.size,
+            reexamEnabled = reexamEnabled,
+            selectedReexamCourseCount = selectedReexamCourseIds.size,
+            maxReexamBank = maxReexamBank,
           )
           if (validationError != null) {
             error = validationError
           } else {
-            onConfirm(
-              practiceEnabled,
-              finalEnabled,
-              pQty,
-              pMin,
-              fQty,
-              fMin,
-              passPct,
-              practiceAllowMultiple,
-              reexamEnabled,
-            )
+            val practiceCoursesList = selectedPracticeCourseIds.toList()
+            val finalCoursesList = selectedFinalCourseIds.toList()
+            val reexamCoursesList = selectedReexamCourseIds.toList()
+            if (onConfirmWithCourses != null) {
+              onConfirmWithCourses(
+                practiceEnabled,
+                finalEnabled,
+                pQty,
+                pMin,
+                fQty,
+                fMin,
+                passPct,
+                practiceAllowMultiple,
+                reexamEnabled,
+                practiceCoursesList,
+                finalCoursesList,
+                reexamCoursesList,
+              )
+            } else {
+              onConfirm(
+                practiceEnabled,
+                finalEnabled,
+                pQty,
+                pMin,
+                fQty,
+                fMin,
+                passPct,
+                practiceAllowMultiple,
+                reexamEnabled,
+              )
+            }
           }
         },
         modifier = Modifier.testTag("save_student_test_config_button"),

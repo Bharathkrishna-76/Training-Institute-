@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import java.nio.ByteBuffer
+import java.security.SecureRandom
+import java.util.Collections
 import kotlin.random.Random
 
 data class RandomizedMcqQuestion(
@@ -22,6 +25,8 @@ data class ExamAutoValidationReport(
 )
 
 object ExamValidationEngine {
+
+  private val secureRandom = SecureRandom()
 
   /**
    * Auto-validates a newly authored MCQ question:
@@ -53,7 +58,8 @@ object ExamValidationEngine {
   }
 
   /**
-   * Auto-validates Staff/Admin test assignment settings against created bank sizes.
+   * Auto-validates Staff/Admin test assignment settings against created bank sizes
+   * and ensures at least one course is selected when a test mode is enabled.
    */
   fun validateTestAssignment(
     practiceEnabled: Boolean,
@@ -65,6 +71,12 @@ object ExamValidationEngine {
     passingScorePercent: Int,
     maxPracticeBank: Int,
     maxFinalBank: Int,
+    assignedCourseCount: Int = 0,
+    selectedPracticeCourseCount: Int = assignedCourseCount.coerceAtLeast(1),
+    selectedFinalCourseCount: Int = assignedCourseCount.coerceAtLeast(1),
+    reexamEnabled: Boolean = false,
+    selectedReexamCourseCount: Int = assignedCourseCount.coerceAtLeast(1),
+    maxReexamBank: Int = maxFinalBank,
   ): String? {
     if (practiceQty !in 0..500 || finalQty !in 0..500) {
       return "Max question quantity must be between 0 and 500."
@@ -75,11 +87,23 @@ object ExamValidationEngine {
     if (passingScorePercent !in 10..100) {
       return "Passing score threshold must be between 10% and 100%."
     }
+    if (practiceEnabled && assignedCourseCount > 0 && selectedPracticeCourseCount <= 0) {
+      return "Select at least 1 course for Practice Test."
+    }
+    if (finalEnabled && assignedCourseCount > 0 && selectedFinalCourseCount <= 0) {
+      return "Select at least 1 course for Final Completion Exam."
+    }
+    if (reexamEnabled && assignedCourseCount > 0 && selectedReexamCourseCount <= 0) {
+      return "Select at least 1 course for Reexamination."
+    }
     if (practiceEnabled && maxPracticeBank <= 0) {
-      return "Add at least 1 Practice question to this student's assigned courses before enabling Practice Test."
+      return "Add at least 1 Practice question to the selected course(s) before enabling Practice Test."
     }
     if (finalEnabled && maxFinalBank <= 0) {
-      return "Add at least 1 Final Exam question to this student's assigned courses before enabling Final Exam."
+      return "Add at least 1 Final Exam question to the selected course(s) before enabling Final Exam."
+    }
+    if (reexamEnabled && maxReexamBank <= 0) {
+      return "Add at least 1 Final Exam question to the selected Reexamination course(s)."
     }
     if (practiceEnabled && maxPracticeBank > 0 && practiceQty > maxPracticeBank) {
       return "Practice max Qty ($practiceQty) exceeds created bank ($maxPracticeBank Qs)."
@@ -113,6 +137,9 @@ object ExamValidationEngine {
         if (!student.practiceTestEnabled) {
           return "Permission required from Staff or Super Admin to start Practice Test."
         }
+        if (!student.isCourseAllowedForTest(course.id, TestMode.PRACTICE)) {
+          return "Practice Test is not enabled for ${course.code}. Ask Staff or Super Admin to select this course."
+        }
         if (!student.practiceAllowMultiple && student.practiceAttemptsUsed >= 1) {
           return "Practice Test allows 1 time only and your attempt is already used. Ask Staff or Admin to allow multiple attempts."
         }
@@ -120,6 +147,9 @@ object ExamValidationEngine {
       TestMode.FINAL -> {
         if (!student.finalTestEnabled) {
           return "Permission required from Staff or Super Admin to start Final Completion Exam."
+        }
+        if (!student.isCourseAllowedForTest(course.id, TestMode.FINAL)) {
+          return "Final Completion Exam is not enabled for ${course.code}. Ask Staff or Super Admin to select this course."
         }
         if (student.finalAttemptsUsed >= 1 && !student.reexamEnabled) {
           return "Final Completion Exam already completed. Ask Staff or Super Admin to grant Reexamination access."
@@ -129,25 +159,63 @@ object ExamValidationEngine {
         if (!student.reexamEnabled) {
           return "Reexamination access must be granted by Staff or Super Admin."
         }
+        if (!student.isCourseAllowedForTest(course.id, TestMode.REEXAM)) {
+          return "Reexamination is not enabled for ${course.code}. Ask Staff or Super Admin to select this course."
+        }
       }
     }
     return null
   }
 
   /**
-   * Randomly samples up to [maxQty] questions from [rawQuestions] and shuffles A–D choices per user/attempt.
+   * Randomly shuffles the full question sequence and each question's A–D option order per student & attempt
+   * (used for Practice Test, Final Completion Exam, and Reexamination).
+   *
+   * When [seed] is null (default production path), uses a fresh cryptographically strong [SecureRandom]
+   * mixed with [studentEntropyKey] and system nanotime so every student gets an independent random sequence.
+   * Passing an explicit [seed] yields deterministic ordering for unit tests.
    */
   fun buildRandomizedExam(
     rawQuestions: List<TestQuestion>,
     maxQty: Int,
-    seed: Long = System.nanoTime(),
+    seed: Long? = null,
+    studentEntropyKey: String = "",
   ): List<RandomizedMcqQuestion> {
-    val rng = Random(seed)
-    val sampled = rawQuestions.shuffled(rng).let { list ->
-      if (maxQty > 0) list.take(maxQty) else list
+    if (rawQuestions.isEmpty()) return emptyList()
+
+    if (seed != null) {
+      val rng = Random(seed)
+      val sampled = rawQuestions.shuffled(rng).let { list ->
+        if (maxQty > 0) list.take(maxQty) else list
+      }
+      return sampled.map { q ->
+        val indexed = q.options.mapIndexed { idx, text -> idx to text }.shuffled(rng)
+        val newCorrectIdx = indexed.indexOfFirst { it.first == q.correctOptionIndex }.coerceAtLeast(0)
+        RandomizedMcqQuestion(
+          questionId = q.id,
+          questionText = q.questionText,
+          shuffledOptions = indexed.map { it.second },
+          correctShuffledIndex = newCorrectIdx,
+        )
+      }
     }
+
+    val entropyBytes = ByteBuffer.allocate(24).apply {
+      putLong(secureRandom.nextLong())
+      putLong(System.nanoTime())
+      putLong(studentEntropyKey.hashCode().toLong() * 31L + secureRandom.nextLong())
+    }.array()
+    val perAttemptRandom = SecureRandom().apply { setSeed(entropyBytes) }
+
+    val questionPool = ArrayList(rawQuestions)
+    Collections.shuffle(questionPool, perAttemptRandom)
+    // Second Fisher-Yates pass with shared CSPRNG to further eliminate any ordering bias
+    Collections.shuffle(questionPool, secureRandom)
+
+    val sampled = if (maxQty > 0) questionPool.take(maxQty) else questionPool
     return sampled.map { q ->
-      val indexed = q.options.mapIndexed { idx, text -> idx to text }.shuffled(rng)
+      val indexed = ArrayList(q.options.mapIndexed { idx, text -> idx to text })
+      Collections.shuffle(indexed, perAttemptRandom)
       val newCorrectIdx = indexed.indexOfFirst { it.first == q.correctOptionIndex }.coerceAtLeast(0)
       RandomizedMcqQuestion(
         questionId = q.id,

@@ -46,10 +46,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -908,6 +910,55 @@ fun PortalAppUpdateCheckSection(
           Text("Check for Updates")
         }
       }
+
+      val context = LocalContext.current
+      val inviteUrl = remember(appUpdateRelease?.downloadUrl) {
+        PortalExportHelper.resolveApkInviteUrl(context, appUpdateRelease)
+      }
+      var copiedInviteNotice by remember(inviteUrl) { mutableStateOf(false) }
+
+      if (inviteUrl.isNotBlank()) {
+        val inviteVersionLabel = appUpdateRelease?.versionName?.takeIf { it.isNotBlank() } ?: currentVersionName
+        AdaptiveActionPair(
+          spacing = 8.dp,
+          primary = { actionModifier ->
+            PortalOutlinedActionButton(
+              onClick = {
+                PortalExportHelper.shareAppInviteLink(
+                  context = context,
+                  versionName = inviteVersionLabel,
+                  downloadUrl = inviteUrl,
+                )
+              },
+              accentColor = tokens.tealAccent,
+              modifier = actionModifier.testTag("share_apk_invite_button"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Invite Share Link", fontWeight = FontWeight.SemiBold)
+            }
+          },
+          secondary = { actionModifier ->
+            PortalSoftActionButton(
+              onClick = {
+                if (PortalExportHelper.copyAppInviteLink(context, inviteUrl)) {
+                  copiedInviteNotice = true
+                }
+              },
+              accentColor = if (copiedInviteNotice) tokens.successText else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = actionModifier.testTag("copy_apk_invite_button"),
+            ) {
+              Icon(
+                imageVector = if (copiedInviteNotice) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(if (copiedInviteNotice) "Link Copied" else "Copy APK Link")
+            }
+          },
+        )
+      }
     }
   }
 }
@@ -1338,6 +1389,26 @@ fun AppUpdatePromptDialog(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        }
+
+        val inviteUrl = remember(release.downloadUrl) {
+          PortalExportHelper.resolveApkInviteUrl(context, release)
+        }
+        if (inviteUrl.isNotBlank()) {
+          TextButton(
+            onClick = {
+              PortalExportHelper.shareAppInviteLink(
+                context = context,
+                versionName = release.versionName,
+                downloadUrl = inviteUrl,
+              )
+            },
+            modifier = Modifier.testTag("dialog_share_apk_invite_button"),
+          ) {
+            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Invite / Share APK Link")
+          }
         }
       }
     },

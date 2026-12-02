@@ -6,8 +6,9 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="portal_google_sheet_prefs.xml"/>
+    <exclude domain="sharedpref" path="portal_github_releases_config.xml"/>
+    <exclude domain="sharedpref" path="portal_study_tools_prefs.xml"/>
+    <exclude domain="sharedpref" path="portal_app_update_notified.xml"/>
+    <exclude domain="root" path="cache"/>
 </full-backup-content>

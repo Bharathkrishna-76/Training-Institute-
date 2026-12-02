@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -139,7 +140,9 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
+import com.example.data.model.CourseRequestRecord
 import com.example.data.model.StudentRecord
+import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
 import com.example.data.model.ThemePreference
 import com.example.data.model.UiState
@@ -159,6 +162,7 @@ import com.example.ui.components.PortalCurvedNavItem
 import com.example.ui.components.PortalOutlinedActionButton
 import com.example.ui.components.PortalPrimaryButton
 import com.example.ui.components.PortalSoftActionButton
+import com.example.ui.components.StudentCourseRequestsAdminCard
 import com.example.ui.components.StudentListSkeleton
 import com.example.ui.components.StylishIconBadge
 import com.example.ui.components.TonalInsetCard
@@ -240,6 +244,7 @@ fun AdminPortalScreen(
   val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
   val githubRepoSlug by viewModel.githubRepoSlug.collectAsStateWithLifecycle()
   val githubReleaseState by viewModel.githubReleaseState.collectAsStateWithLifecycle()
+  val pendingCourseRequests by viewModel.pendingCourseRequestsState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showCreateCourseDialog by remember { mutableStateOf(false) }
@@ -490,9 +495,25 @@ fun AdminPortalScreen(
   }
 
   if (isSuperAdmin && (showAddStudentDialog || editingStudent != null)) {
+    val otherStudentEmails = remember(students, editingStudent) {
+      students
+        .filter { it.id != editingStudent?.id }
+        .map { com.example.data.repository.PortalRepository.normalizeEmail(it.email) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    }
+    val existingStaffEmails = remember(staffState) {
+      (staffState as? UiState.Success)?.data
+        .orEmpty()
+        .map { com.example.data.repository.PortalRepository.normalizeEmail(it.email) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    }
     StudentEditorDialog(
       existingStudent = editingStudent,
       availableCourses = courses,
+      existingStudentEmails = otherStudentEmails,
+      existingStaffEmails = existingStaffEmails,
       onConfirm = { fullName, email, phone, batch, enroll, assignedIds, expiry, active ->
         val currentEdit = editingStudent
         showAddStudentDialog = false
@@ -523,7 +544,22 @@ fun AdminPortalScreen(
   }
 
   if (isSuperAdmin && showAddStaffDialog) {
+    val existingStaffEmails = remember(staffState) {
+      (staffState as? UiState.Success)?.data
+        .orEmpty()
+        .map { com.example.data.repository.PortalRepository.normalizeEmail(it.email) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    }
+    val existingStudentEmails = remember(students) {
+      students
+        .map { com.example.data.repository.PortalRepository.normalizeEmail(it.email) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    }
     AddStaffDialog(
+      existingStaffEmails = existingStaffEmails,
+      existingStudentEmails = existingStudentEmails,
       onConfirm = { fullName, email, department, designation ->
         showAddStaffDialog = false
         viewModel.addStaffMember(fullName, email, department, designation)
@@ -538,7 +574,7 @@ fun AdminPortalScreen(
     ConfigureStudentTestsDialog(
       student = target,
       assignedCourses = assignedCourses,
-      onConfirm = { pEnabled, fEnabled, pQty, pMin, fQty, fMin, passPct, allowMultiple, reexamEnabled ->
+      onConfirmWithCourses = { pEnabled, fEnabled, pQty, pMin, fQty, fMin, passPct, allowMultiple, reexamEnabled, pCourses, fCourses, rCourses ->
         configuringTestsStudent = null
         viewModel.updateStudentTestPermissions(
           student = target,
@@ -551,6 +587,9 @@ fun AdminPortalScreen(
           passingScorePercent = passPct,
           practiceAllowMultiple = allowMultiple,
           reexamEnabled = reexamEnabled,
+          practiceTestCourseIds = pCourses,
+          finalTestCourseIds = fCourses,
+          reexamCourseIds = rCourses,
         )
       },
       onDismiss = { configuringTestsStudent = null },
@@ -1758,7 +1797,23 @@ fun AdminPortalScreen(
                       onEditStudent = { editingStudent = it },
                       onExtendLicense = { extendingStudent = it },
                       onToggleTestPermissions = { student, practiceEnabled, finalEnabled ->
-                        viewModel.updateStudentTestPermissions(student, practiceEnabled, finalEnabled)
+                        val nextPracticeCourses = if (practiceEnabled && student.practiceTestCourseIds?.isEmpty() == true) {
+                          student.assignedCourseIds
+                        } else {
+                          student.practiceTestCourseIds
+                        }
+                        val nextFinalCourses = if (finalEnabled && student.finalTestCourseIds?.isEmpty() == true) {
+                          student.assignedCourseIds
+                        } else {
+                          student.finalTestCourseIds
+                        }
+                        viewModel.updateStudentTestPermissions(
+                          student = student,
+                          practiceTestEnabled = practiceEnabled,
+                          finalTestEnabled = finalEnabled,
+                          practiceTestCourseIds = nextPracticeCourses,
+                          finalTestCourseIds = nextFinalCourses,
+                        )
                       },
                       onTogglePracticeMultiple = { student, allowMultiple ->
                         viewModel.updateStudentTestPermissions(
@@ -1769,11 +1824,27 @@ fun AdminPortalScreen(
                         )
                       },
                       onToggleReexam = { student, reexamEnabled ->
+                        val nextReexamCourses = if (reexamEnabled && student.reexamCourseIds?.isEmpty() == true) {
+                          student.assignedCourseIds
+                        } else {
+                          student.reexamCourseIds
+                        }
                         viewModel.updateStudentTestPermissions(
                           student = student,
                           practiceTestEnabled = student.practiceTestEnabled,
                           finalTestEnabled = student.finalTestEnabled,
                           reexamEnabled = reexamEnabled,
+                          reexamCourseIds = nextReexamCourses,
+                        )
+                      },
+                      onUpdateCourseTestScope = { student, mode, selectedIds ->
+                        viewModel.updateStudentTestPermissions(
+                          student = student,
+                          practiceTestEnabled = student.practiceTestEnabled,
+                          finalTestEnabled = student.finalTestEnabled,
+                          practiceTestCourseIds = if (mode == TestMode.PRACTICE) selectedIds else student.practiceTestCourseIds,
+                          finalTestCourseIds = if (mode == TestMode.FINAL) selectedIds else student.finalTestCourseIds,
+                          reexamCourseIds = if (mode == TestMode.REEXAM) selectedIds else student.reexamCourseIds,
                         )
                       },
                       onResetPracticeAttempt = { student ->
@@ -1783,6 +1854,8 @@ fun AdminPortalScreen(
                       onConductBulkReexam = { selected -> bulkReexamStudents = selected },
                       onDeactivateStudent = { confirmDeactivateStudent = it },
                       onDeleteStudent = { confirmDeleteStudent = it },
+                      pendingCourseRequests = pendingCourseRequests,
+                      onApproveCourseRequest = { stu, req -> viewModel.assignRequestedCourse(stu, req) },
                     )
                     3 -> AdminLogsAndSyncHubTab(
                       isSuperAdmin = isSuperAdmin,
@@ -2226,11 +2299,14 @@ private fun AdminStudentsTab(
   onToggleTestPermissions: (StudentRecord, Boolean, Boolean) -> Unit,
   onTogglePracticeMultiple: (StudentRecord, Boolean) -> Unit,
   onToggleReexam: (StudentRecord, Boolean) -> Unit,
+  onUpdateCourseTestScope: (StudentRecord, TestMode, List<String>) -> Unit,
   onResetPracticeAttempt: (StudentRecord) -> Unit,
   onConfigureTests: (StudentRecord) -> Unit,
   onConductBulkReexam: (List<StudentRecord>) -> Unit,
   onDeactivateStudent: (StudentRecord) -> Unit,
   onDeleteStudent: (StudentRecord) -> Unit,
+  pendingCourseRequests: List<CourseRequestRecord> = emptyList(),
+  onApproveCourseRequest: (StudentRecord, CourseRequestRecord) -> Unit = { _, _ -> },
 ) {
   val tokens = LocalPortalGlassTokens.current
   var searchQuery by remember { mutableStateOf("") }
@@ -2238,6 +2314,7 @@ private fun AdminStudentsTab(
   var reexamSelectionMode by remember { mutableStateOf(false) }
   var selectedReexamIds by remember { mutableStateOf<Set<String>>(emptySet()) }
   val courseLookup = remember(courses) { courses.associateBy { it.id } }
+  val catalogCourseIds = remember(courses) { courses.map { it.id }.toSet() }
 
   val metrics = currentPortalLayoutMetrics()
   LazyColumn(
@@ -2345,6 +2422,18 @@ private fun AdminStudentsTab(
             else -> true
           }
           matchesQuery && matchesFilter
+        }
+
+        if (pendingCourseRequests.isNotEmpty()) {
+          item(key = "admin_pending_course_requests") {
+            StudentCourseRequestsAdminCard(
+              requests = pendingCourseRequests,
+              students = studentsState.data,
+              isSuperAdmin = isSuperAdmin,
+              catalogCourseIds = catalogCourseIds,
+              onApproveAssign = onApproveCourseRequest,
+            )
+          }
         }
 
         if (filtered.isEmpty()) {
@@ -2570,6 +2659,44 @@ private fun AdminStudentsTab(
                       }
                     }
 
+                    // Inline Course Selection for Practice Test (for 1 or more courses)
+                    val studentAssignedCourses = student.assignedCourseIds.mapNotNull { courseLookup[it] }
+                    if (student.practiceTestEnabled && studentAssignedCourses.isNotEmpty()) {
+                      val allowedPractice = student.allowedCourseIdsFor(TestMode.PRACTICE).toSet()
+                      Text(
+                        text = "Practice Test Course(s):",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        studentAssignedCourses.forEach { assignedCourse ->
+                          val selected = assignedCourse.id in allowedPractice
+                          FilterChip(
+                            selected = selected,
+                            enabled = student.active,
+                            onClick = {
+                              val next = if (selected) {
+                                allowedPractice - assignedCourse.id
+                              } else {
+                                allowedPractice + assignedCourse.id
+                              }
+                              onUpdateCourseTestScope(student, TestMode.PRACTICE, next.toList())
+                            },
+                            leadingIcon = if (selected) {
+                              { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                            } else null,
+                            label = { Text(assignedCourse.code) },
+                            modifier = Modifier.testTag("card_practice_course_${student.id}_${assignedCourse.id}"),
+                          )
+                        }
+                      }
+                    }
+
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       verticalAlignment = Alignment.CenterVertically,
@@ -2593,6 +2720,42 @@ private fun AdminStudentsTab(
                       )
                     }
 
+                    if (student.finalTestEnabled && studentAssignedCourses.isNotEmpty()) {
+                      val allowedFinal = student.allowedCourseIdsFor(TestMode.FINAL).toSet()
+                      Text(
+                        text = "Final Exam Course(s):",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        studentAssignedCourses.forEach { assignedCourse ->
+                          val selected = assignedCourse.id in allowedFinal
+                          FilterChip(
+                            selected = selected,
+                            enabled = student.active,
+                            onClick = {
+                              val next = if (selected) {
+                                allowedFinal - assignedCourse.id
+                              } else {
+                                allowedFinal + assignedCourse.id
+                              }
+                              onUpdateCourseTestScope(student, TestMode.FINAL, next.toList())
+                            },
+                            leadingIcon = if (selected) {
+                              { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                            } else null,
+                            label = { Text(assignedCourse.code) },
+                            modifier = Modifier.testTag("card_final_course_${student.id}_${assignedCourse.id}"),
+                          )
+                        }
+                      }
+                    }
+
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       verticalAlignment = Alignment.CenterVertically,
@@ -2614,6 +2777,42 @@ private fun AdminStudentsTab(
                         },
                         modifier = Modifier.testTag("toggle_reexam_${student.id}"),
                       )
+                    }
+
+                    if (student.reexamEnabled && studentAssignedCourses.isNotEmpty()) {
+                      val allowedReexam = student.allowedCourseIdsFor(TestMode.REEXAM).toSet()
+                      Text(
+                        text = "Reexamination Course(s):",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        studentAssignedCourses.forEach { assignedCourse ->
+                          val selected = assignedCourse.id in allowedReexam
+                          FilterChip(
+                            selected = selected,
+                            enabled = student.active,
+                            onClick = {
+                              val next = if (selected) {
+                                allowedReexam - assignedCourse.id
+                              } else {
+                                allowedReexam + assignedCourse.id
+                              }
+                              onUpdateCourseTestScope(student, TestMode.REEXAM, next.toList())
+                            },
+                            leadingIcon = if (selected) {
+                              { Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                            } else null,
+                            label = { Text(assignedCourse.code) },
+                            modifier = Modifier.testTag("card_reexam_course_${student.id}_${assignedCourse.id}"),
+                          )
+                        }
+                      }
                     }
 
                     Row(

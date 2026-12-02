@@ -13,6 +13,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.ThemePreference
@@ -126,6 +139,46 @@ private fun AppContent(
 ) {
   val context = LocalContext.current
   val appContext = context.applicationContext
+  val isFirebaseReady = remember(appContext) {
+    FirebaseApp.getApps(appContext).isNotEmpty() ||
+      runCatching { FirebaseApp.initializeApp(appContext) != null }.getOrDefault(false)
+  }
+
+  if (!isFirebaseReady) {
+    Surface(
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("firebase_config_missing_screen"),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(24.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          modifier = Modifier.widthIn(max = 420.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.firebase_config_missing_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+          )
+          Text(
+            text = stringResource(R.string.firebase_config_missing_message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+          )
+        }
+      }
+    }
+    return
+  }
 
   val authViewModel: AuthViewModel = viewModel(
     factory = androidx.lifecycle.viewmodel.viewModelFactory {

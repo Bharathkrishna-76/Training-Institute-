@@ -129,10 +129,46 @@ data class StudentRecord(
   val finalAttemptsUsed: Int = 0,
   val reexamEnabled: Boolean = false,
   val reexamAttemptsUsed: Int = 0,
+  val practiceTestCourseIds: List<String>? = null,
+  val finalTestCourseIds: List<String>? = null,
+  val reexamCourseIds: List<String>? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-  fun hasAnyTestPermission(): Boolean = active && (practiceTestEnabled || finalTestEnabled || reexamEnabled)
+  /**
+   * Returns the course IDs explicitly allowed for [mode].
+   * For legacy records where the per-mode course list is null, defaults to [assignedCourseIds].
+   */
+  fun allowedCourseIdsFor(mode: TestMode): List<String> {
+    if (!active) return emptyList()
+    val assignedSet = assignedCourseIds.toSet()
+    return when (mode) {
+      TestMode.PRACTICE -> {
+        if (!practiceTestEnabled) emptyList()
+        else (practiceTestCourseIds ?: assignedCourseIds).filter { it in assignedSet }.distinct()
+      }
+      TestMode.FINAL -> {
+        if (!finalTestEnabled) emptyList()
+        else (finalTestCourseIds ?: assignedCourseIds).filter { it in assignedSet }.distinct()
+      }
+      TestMode.REEXAM -> {
+        if (!reexamEnabled) emptyList()
+        else (reexamCourseIds ?: assignedCourseIds).filter { it in assignedSet }.distinct()
+      }
+    }
+  }
+
+  fun isCourseAllowedForTest(courseId: String, mode: TestMode): Boolean =
+    courseId in allowedCourseIdsFor(mode)
+
+  fun hasAnyTestPermission(): Boolean {
+    if (!active) return false
+    val hasCourses = assignedCourseIds.isNotEmpty()
+    val practiceOk = practiceTestEnabled && (!hasCourses || allowedCourseIdsFor(TestMode.PRACTICE).isNotEmpty())
+    val finalOk = finalTestEnabled && (!hasCourses || allowedCourseIdsFor(TestMode.FINAL).isNotEmpty())
+    val reexamOk = reexamEnabled && (!hasCourses || allowedCourseIdsFor(TestMode.REEXAM).isNotEmpty())
+    return practiceOk || finalOk || reexamOk
+  }
 
   fun canTakePracticeExam(): Boolean =
     active && practiceTestEnabled && (practiceAllowMultiple || practiceAttemptsUsed < 1)
@@ -160,6 +196,53 @@ data class StudentRecord(
   fun daysRemaining(nowMillis: Long = System.currentTimeMillis()): Long {
     val diff = licenseExpiryMillis - nowMillis
     return if (diff <= 0L) 0L else (diff / 86_400_000L) + 1L
+  }
+
+  companion object {
+    const val COURSE_SCOPE_LOG_ACTION = "SET_TEST_COURSE_SCOPE"
+
+    fun encodeCourseScopeLog(
+      practiceIds: List<String>?,
+      finalIds: List<String>?,
+      reexamIds: List<String>?,
+    ): String {
+      fun enc(list: List<String>?): String =
+        if (list == null) "*" else list.map { it.trim().replace("|", "").replace(",", "") }
+          .filter { it.isNotBlank() }
+          .distinct()
+          .joinToString(",")
+      val raw = "P:${enc(practiceIds)}|F:${enc(finalIds)}|R:${enc(reexamIds)}"
+      return raw.take(295)
+    }
+
+    fun decodeCourseScopeLog(details: String): Triple<List<String>?, List<String>?, List<String>?>? {
+      if (!details.startsWith("P:")) return null
+      val parts = details.split("|")
+      var p: List<String>? = null
+      var f: List<String>? = null
+      var r: List<String>? = null
+      var matched = false
+      for (part in parts) {
+        when {
+          part.startsWith("P:") -> {
+            matched = true
+            val body = part.removePrefix("P:")
+            p = if (body == "*") null else body.split(",").filter { it.isNotBlank() }
+          }
+          part.startsWith("F:") -> {
+            matched = true
+            val body = part.removePrefix("F:")
+            f = if (body == "*") null else body.split(",").filter { it.isNotBlank() }
+          }
+          part.startsWith("R:") -> {
+            matched = true
+            val body = part.removePrefix("R:")
+            r = if (body == "*") null else body.split(",").filter { it.isNotBlank() }
+          }
+        }
+      }
+      return if (matched) Triple(p, f, r) else null
+    }
   }
 }
 

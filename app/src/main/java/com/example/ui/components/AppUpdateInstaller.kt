@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -19,6 +21,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 
 sealed interface AppUpdateInstallState {
@@ -38,15 +41,25 @@ sealed interface AppUpdateInstallState {
 }
 
 /**
- * Downloads an APK directly inside the app (with automatic Google Drive large-file confirmation handling)
- * and launches Android's native Package Installer via FileProvider without opening Google Drive or Browser.
+ * Downloads an APK directly inside the app (with automatic Google Drive large-file confirmation handling),
+ * verifies APK integrity (ZIP structure, optional SHA-256, package name, non-downgrade version code,
+ * and matching signing certificate), and launches Android's native Package Installer via FileProvider.
  */
 object AppUpdateInstaller {
 
   private const val CONNECT_TIMEOUT_MS = 25_000
   private const val READ_TIMEOUT_MS = 60_000
   private const val MAX_REDIRECTS = 8
-  private const val MIN_VALID_APK_BYTES = 50_000L
+  internal const val MIN_VALID_APK_BYTES = 50_000L
+  internal const val MAX_APK_BYTES = 200L * 1024L * 1024L
+  private const val MIN_FREE_SPACE_BUFFER_BYTES = 20L * 1024L * 1024L
+  private const val DEFAULT_REQUIRED_FREE_BYTES = 70L * 1024L * 1024L
+
+  private val TRUSTED_DRIVE_HOSTS = setOf(
+    "drive.google.com",
+    "drive.usercontent.google.com",
+    "docs.google.com",
+  )
 
   fun canRequestPackageInstalls(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -69,9 +82,10 @@ object AppUpdateInstaller {
 
   fun launchSystemInstaller(context: Context, apkFile: File): Result<Unit> {
     return runCatching {
-      require(apkFile.exists() && apkFile.length() >= MIN_VALID_APK_BYTES) {
-        "Downloaded APK file is missing or incomplete."
+      require(apkFile.exists() && apkFile.length() >= MIN_VALID_APK_BYTES && apkFile.length() <= MAX_APK_BYTES) {
+        "Downloaded APK file is missing, incomplete, or exceeds the allowed size limit."
       }
+      verifyApkMetadata(context, apkFile).getOrThrow()
       val uri = FileProvider.getUriForFile(
         context,
         "${context.packageName}.fileprovider",
@@ -98,6 +112,43 @@ object AppUpdateInstaller {
   }
 
   /**
+   * Validates that an update download/redirect URL uses HTTPS and targets a public host
+   * (blocking cleartext HTTP, localhost, loopback, link-local, and private RFC-1918 networks).
+   */
+  internal fun isSafeDownloadUrl(rawUrl: String): Boolean {
+    val clean = rawUrl.trim()
+    if (!clean.startsWith("https://", ignoreCase = true) || clean.length > 2048) return false
+    val parsed = runCatching { URL(clean) }.getOrNull() ?: return false
+    if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+    if (!parsed.userInfo.isNullOrBlank()) return false
+    val host = parsed.host?.trim()?.lowercase(Locale.US).orEmpty().trim('[', ']')
+    if (host.isBlank() || !host.contains('.') && host != "localhost") return false
+    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+      return false
+    }
+    if (host == "::1" || host == "0:0:0:0:0:0:0:1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+      return false
+    }
+    val ipv4Parts = host.split('.')
+    if (ipv4Parts.size == 4 && ipv4Parts.all { it.toIntOrNull() in 0..255 }) {
+      val a = ipv4Parts[0].toInt()
+      val b = ipv4Parts[1].toInt()
+      if (a == 0 || a == 10 || a == 127) return false
+      if (a == 169 && b == 254) return false
+      if (a == 192 && b == 168) return false
+      if (a == 172 && b in 16..31) return false
+      if (a == 100 && b in 64..127) return false
+    }
+    return true
+  }
+
+  internal fun isTrustedGoogleDriveHost(rawUrl: String): Boolean {
+    if (!isSafeDownloadUrl(rawUrl)) return false
+    val host = runCatching { URL(rawUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+    return host in TRUSTED_DRIVE_HOSTS
+  }
+
+  /**
    * Builds the optimal direct download URL for in-app streaming.
    * For Google Drive links, uses drive.usercontent.google.com with confirm=t to bypass the virus-scan prompt.
    */
@@ -112,6 +163,7 @@ object AppUpdateInstaller {
 
   /**
    * Parses Google Drive's large-file virus-scan HTML warning page to extract the real confirmed download URL.
+   * Strictly rejects form actions pointing outside trusted Google Drive hosts.
    */
   internal fun extractDriveConfirmationUrl(html: String, fallbackFileId: String?): String? {
     val formActionRegex = Regex(
@@ -120,7 +172,8 @@ object AppUpdateInstaller {
     )
     val formAction = formActionRegex.find(html)?.groupValues?.getOrNull(1)
       ?.replace("&amp;", "&")
-    if (!formAction.isNullOrBlank()) {
+      ?.trim()
+    if (!formAction.isNullOrBlank() && isTrustedGoogleDriveHost(formAction)) {
       val inputRegex = Regex(
         """<input[^>]*type=["']hidden["'][^>]*name=["']([^"']+)["'][^>]*value=["']([^"']*)["']""",
         RegexOption.IGNORE_CASE,
@@ -132,7 +185,10 @@ object AppUpdateInstaller {
       }.toList()
       if (params.isNotEmpty()) {
         val separator = if (formAction.contains("?")) "&" else "?"
-        return formAction + separator + params.joinToString("&")
+        val candidate = formAction + separator + params.joinToString("&")
+        if (isTrustedGoogleDriveHost(candidate)) {
+          return candidate
+        }
       }
     }
 
@@ -153,6 +209,128 @@ object AppUpdateInstaller {
     return null
   }
 
+  /**
+   * Pure verification logic for APK archive identity, anti-rollback version check, and signing certificate match.
+   */
+  internal fun validateArchiveMetadata(
+    expectedPackageName: String,
+    installedVersionCode: Long,
+    installedSigningCerts: Set<String>,
+    archivePackageName: String?,
+    archiveVersionCode: Long,
+    archiveSigningCerts: Set<String>,
+  ): Result<Unit> {
+    if (archivePackageName.isNullOrBlank()) {
+      return Result.failure(IOException("Downloaded APK package metadata is missing or unreadable."))
+    }
+    if (archivePackageName != expectedPackageName) {
+      return Result.failure(
+        SecurityException(
+          "Blocked update: APK package '$archivePackageName' does not match installed app '$expectedPackageName'."
+        )
+      )
+    }
+    if (installedVersionCode > 0L && archiveVersionCode < installedVersionCode) {
+      return Result.failure(
+        SecurityException(
+          "Blocked downgrade: APK build $archiveVersionCode is older than installed build $installedVersionCode."
+        )
+      )
+    }
+    if (installedSigningCerts.isNotEmpty()) {
+      if (archiveSigningCerts.isEmpty() || archiveSigningCerts.none { it in installedSigningCerts }) {
+        return Result.failure(
+          SecurityException(
+            "Blocked untrusted APK: signing certificate does not match the installed Institute Learning Portal app."
+          )
+        )
+      }
+    }
+    return Result.success(Unit)
+  }
+
+  internal fun verifyApkMetadata(context: Context, apkFile: File): Result<Unit> {
+    val pm = context.packageManager
+    val archiveInfo = loadArchivePackageInfo(pm, apkFile.absolutePath)
+      ?: return Result.failure(
+        IOException("Downloaded file could not be verified as a valid Android APK package.")
+      )
+    val installedInfo = loadInstalledPackageInfo(pm, context.packageName)
+    val installedVersionCode = installedInfo?.let(::extractVersionCode) ?: 0L
+    val archiveVersionCode = extractVersionCode(archiveInfo)
+    val installedCerts = installedInfo?.let(::extractSigningCertSha256s).orEmpty()
+    val archiveCerts = extractSigningCertSha256s(archiveInfo)
+    return validateArchiveMetadata(
+      expectedPackageName = context.packageName,
+      installedVersionCode = installedVersionCode,
+      installedSigningCerts = installedCerts,
+      archivePackageName = archiveInfo.packageName,
+      archiveVersionCode = archiveVersionCode,
+      archiveSigningCerts = archiveCerts,
+    )
+  }
+
+  @Suppress("DEPRECATION")
+  private fun loadArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? {
+    return runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getPackageArchiveInfo(
+          apkPath,
+          PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+        )
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+      } else {
+        pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+      }
+    }.getOrNull()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun loadInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {
+    return runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getPackageInfo(
+          packageName,
+          PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+        )
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+      } else {
+        pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+      }
+    }.getOrNull()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun extractVersionCode(info: PackageInfo): Long {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      info.longVersionCode
+    } else {
+      info.versionCode.toLong()
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun extractSigningCertSha256s(info: PackageInfo): Set<String> {
+    val rawSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val signingInfo = info.signingInfo
+      when {
+        signingInfo == null -> emptyList()
+        signingInfo.hasMultipleSigners() -> signingInfo.apkContentsSigners?.toList().orEmpty()
+        else -> signingInfo.signingCertificateHistory?.toList().orEmpty()
+      }
+    } else {
+      info.signatures?.toList().orEmpty()
+    }
+    return rawSigs.mapNotNull { sig ->
+      runCatching {
+        val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+        digest.joinToString("") { "%02x".format(it) }
+      }.getOrNull()
+    }.toSet()
+  }
+
   suspend fun downloadApk(
     context: Context,
     release: AppUpdateRelease,
@@ -164,13 +342,26 @@ object AppUpdateInstaller {
     val partFile = File(updatesDir, "portal_update_v${release.versionCode}.apk.part")
 
     try {
-      // Reuse already-downloaded valid APK for this exact release if present
-      if (targetFile.exists() && isValidApkZipFile(targetFile) && matchesOptionalSha256(targetFile, expectedSha256)) {
+      // Reuse already-downloaded valid & integrity-verified APK for this exact release if present
+      if (
+        targetFile.exists() &&
+        isValidApkZipFile(targetFile) &&
+        matchesOptionalSha256(targetFile, expectedSha256) &&
+        verifyApkMetadata(context, targetFile).isSuccess
+      ) {
         onProgress(targetFile.length(), targetFile.length(), "Ready to install")
         return@withContext Result.success(targetFile)
+      } else if (targetFile.exists()) {
+        targetFile.delete()
       }
 
       if (partFile.exists()) partFile.delete()
+
+      if (updatesDir.usableSpace in 1L until DEFAULT_REQUIRED_FREE_BYTES) {
+        return@withContext Result.failure(
+          IOException("Insufficient storage space to download update. Free up at least 70 MB and try again.")
+        )
+      }
 
       val driveFileId = AppUpdateLinkNormalizer.extractGoogleDriveFileId(release.downloadUrl)
       var resolvedSha256 = expectedSha256?.trim()?.lowercase(Locale.US)?.takeIf { it.length == 64 }
@@ -187,8 +378,8 @@ object AppUpdateInstaller {
         buildDirectDownloadUrl(release.downloadUrl)
       }
 
-      if (!initialUrl.startsWith("https://", ignoreCase = true)) {
-        return@withContext Result.failure(IllegalArgumentException("Invalid HTTPS update link."))
+      if (!isSafeDownloadUrl(initialUrl)) {
+        return@withContext Result.failure(IllegalArgumentException("Invalid or restricted HTTPS update link."))
       }
 
       val isGitHubDownload = AppUpdateLinkNormalizer.isGitHubReleaseLink(initialUrl)
@@ -243,6 +434,16 @@ object AppUpdateInstaller {
         }
 
         val totalBytes = connection.contentLengthLong
+        if (totalBytes > MAX_APK_BYTES) {
+          return@withContext Result.failure(
+            IOException("Update APK exceeds maximum permitted size (${formatBytes(MAX_APK_BYTES)}).")
+          )
+        }
+        if (totalBytes > 0L && updatesDir.usableSpace in 1L until (totalBytes + MIN_FREE_SPACE_BUFFER_BYTES)) {
+          return@withContext Result.failure(
+            IOException("Not enough storage space for this update (${formatBytes(totalBytes)} required).")
+          )
+        }
         onProgress(0L, totalBytes, "Downloading v${release.versionName}...")
 
         BufferedInputStream(connection.inputStream).use { input ->
@@ -254,8 +455,11 @@ object AppUpdateInstaller {
               currentCoroutineContext().ensureActive()
               val read = input.read(buffer)
               if (read == -1) break
-              output.write(buffer, 0, read)
               downloaded += read
+              if (downloaded > MAX_APK_BYTES) {
+                throw IOException("Download aborted: APK exceeded maximum permitted size (${formatBytes(MAX_APK_BYTES)}).")
+              }
+              output.write(buffer, 0, read)
               if (downloaded - lastEmitBytes >= 64 * 1024 || downloaded == totalBytes) {
                 lastEmitBytes = downloaded
                 val label = if (totalBytes > 0L) {
@@ -294,6 +498,16 @@ object AppUpdateInstaller {
         )
       }
 
+      onProgress(partFile.length(), partFile.length(), "Verifying APK package & signature...")
+      val metadataCheck = verifyApkMetadata(context, partFile)
+      if (metadataCheck.isFailure) {
+        partFile.delete()
+        return@withContext Result.failure(
+          metadataCheck.exceptionOrNull()
+            ?: SecurityException("APK security verification failed. Download aborted.")
+        )
+      }
+
       // Clean up stale cached update APKs before finalizing
       updatesDir.listFiles()?.forEach { existing ->
         if (existing != partFile && existing.name.endsWith(".apk")) {
@@ -323,10 +537,10 @@ object AppUpdateInstaller {
   ): HttpURLConnection {
     var currentUrl = startUrl
     repeat(MAX_REDIRECTS) {
-      val parsedUrl = URL(currentUrl)
-      if (!parsedUrl.protocol.equals("https", ignoreCase = true)) {
-        throw IOException("Blocked insecure redirect to non-HTTPS update URL.")
+      if (!isSafeDownloadUrl(currentUrl)) {
+        throw IOException("Blocked insecure or restricted update URL.")
       }
+      val parsedUrl = URL(currentUrl)
       val hostKey = parsedUrl.host.lowercase(Locale.US)
       val hostCookies = cookiesByHost[hostKey]
 
@@ -359,11 +573,11 @@ object AppUpdateInstaller {
         if (location.isNullOrBlank()) {
           throw IOException("Redirect response missing Location header (HTTP $code).")
         }
-        val nextUrl = URL(parsedUrl, location)
-        if (!nextUrl.protocol.equals("https", ignoreCase = true)) {
-          throw IOException("Blocked redirect downgrade to non-HTTPS URL.")
+        val nextUrl = URL(parsedUrl, location).toString()
+        if (!isSafeDownloadUrl(nextUrl)) {
+          throw IOException("Blocked redirect to insecure or private update URL.")
         }
-        currentUrl = nextUrl.toString()
+        currentUrl = nextUrl
       } else if (code in 200..299) {
         return conn
       } else {
@@ -374,7 +588,7 @@ object AppUpdateInstaller {
     throw IOException("Too many redirects while downloading APK.")
   }
 
-  private fun matchesOptionalSha256(file: File, expectedSha256: String?): Boolean {
+  internal fun matchesOptionalSha256(file: File, expectedSha256: String?): Boolean {
     val cleanExpected = expectedSha256?.trim()?.lowercase(Locale.US)
     if (cleanExpected.isNullOrBlank()) return true
     val actual = computeSha256(file) ?: return false
@@ -383,7 +597,7 @@ object AppUpdateInstaller {
 
   internal fun computeSha256(file: File): String? {
     return runCatching {
-      val digest = java.security.MessageDigest.getInstance("SHA-256")
+      val digest = MessageDigest.getInstance("SHA-256")
       file.inputStream().use { input ->
         val buf = ByteArray(16 * 1024)
         while (true) {
@@ -396,8 +610,8 @@ object AppUpdateInstaller {
     }.getOrNull()
   }
 
-  private fun isValidApkZipFile(file: File): Boolean {
-    if (!file.exists() || file.length() < MIN_VALID_APK_BYTES) return false
+  internal fun isValidApkZipFile(file: File): Boolean {
+    if (!file.exists() || file.length() < MIN_VALID_APK_BYTES || file.length() > MAX_APK_BYTES) return false
     return runCatching {
       val header = ByteArray(4)
       file.inputStream().use { input ->

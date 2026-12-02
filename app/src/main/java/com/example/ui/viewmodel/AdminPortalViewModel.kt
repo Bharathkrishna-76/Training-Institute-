@@ -12,8 +12,10 @@ import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
+import com.example.data.model.CourseRequestRecord
 import com.example.data.model.MaterialFileType
 import com.example.data.model.StaffMember
+import com.example.data.model.StudentEngagementEngine
 import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
@@ -118,6 +120,25 @@ class AdminPortalViewModel(
         initialValue = UiState.Loading,
       )
 
+  val pendingCourseRequestsState: StateFlow<List<CourseRequestRecord>> =
+    combine(activityLogsState, studentsState) { logsUi, studentsUi ->
+      val logs = (logsUi as? UiState.Success)?.data.orEmpty()
+      val students = (studentsUi as? UiState.Success)?.data.orEmpty()
+      val studentsByEmail = students.associateBy { PortalRepository.normalizeEmail(it.email) }
+      logs
+        .mapNotNull { StudentEngagementEngine.decodeCourseRequestLog(it) }
+        .filter { req ->
+          val stu = studentsByEmail[PortalRepository.normalizeEmail(req.studentEmail)]
+          stu == null || req.courseId !in stu.assignedCourseIds
+        }
+        .distinctBy { "${it.studentEmail}_${it.courseId}" }
+    }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
   val testQuestionsState: StateFlow<UiState<List<TestQuestion>>> =
     portalRepository.observeAllTestQuestions()
       .map<List<TestQuestion>, UiState<List<TestQuestion>>> { UiState.Success(it) }
@@ -173,11 +194,46 @@ class AdminPortalViewModel(
   @Volatile
   private var lastSilentUpdateCheckMillis: Long = 0L
 
+  private val lastSyncedCatalogSignatures = mutableMapOf<String, Int>()
+
   init {
     refreshAppUpdatesSilently(force = true)
     if (isSuperAdmin) {
       viewModelScope.launch {
         portalRepository.ensureBootstrappedDirectoryAccounts()
+      }
+      viewModelScope.launch {
+        coursesState.collect { ui ->
+          val list = (ui as? UiState.Success)?.data.orEmpty()
+          val changedCourses = list.filter { course ->
+            val signature = listOf(
+              course.title.trim(),
+              course.code.trim().uppercase(),
+              course.category.trim(),
+              course.instructor.trim(),
+              course.description.trim(),
+              course.materialCount,
+              course.practiceQuestionCount,
+              course.finalQuestionCount,
+            ).hashCode()
+            lastSyncedCatalogSignatures[course.id] != signature
+          }
+          if (changedCourses.isNotEmpty()) {
+            portalRepository.syncAllCoursesToCatalogSafe(changedCourses)
+            changedCourses.forEach { course ->
+              lastSyncedCatalogSignatures[course.id] = listOf(
+                course.title.trim(),
+                course.code.trim().uppercase(),
+                course.category.trim(),
+                course.instructor.trim(),
+                course.description.trim(),
+                course.materialCount,
+                course.practiceQuestionCount,
+                course.finalQuestionCount,
+              ).hashCode()
+            }
+          }
+        }
       }
     }
   }
@@ -420,8 +476,10 @@ class AdminPortalViewModel(
 
   // --- SUPER ADMIN ONLY OPERATIONS ---
 
+  private fun isActionBusy(): Boolean = _actionState.value is AdminActionState.Busy
+
   fun addStaffMember(fullName: String, email: String, department: String, designation: String) {
-    if (!isSuperAdmin) return
+    if (!isSuperAdmin || isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Adding staff member...")
       val result = portalRepository.addStaffMember(fullName, email, department, designation)
@@ -461,7 +519,7 @@ class AdminPortalViewModel(
     downloadUrl: String,
     mandatory: Boolean,
   ) {
-    if (!isSuperAdmin) return
+    if (!isSuperAdmin || isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Publishing v$versionName update alert to Staff & Students...")
       val result = portalRepository.publishAppUpdateRelease(
@@ -596,7 +654,7 @@ class AdminPortalViewModel(
     licenseExpiryMillis: Long,
     active: Boolean,
   ) {
-    if (!isSuperAdmin) return
+    if (!isSuperAdmin || isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Adding student...")
       val result = portalRepository.addStudent(
@@ -668,6 +726,24 @@ class AdminPortalViewModel(
     }
   }
 
+  fun assignRequestedCourse(student: StudentRecord, request: CourseRequestRecord) {
+    if (!isSuperAdmin) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Assigning ${request.courseCode} to ${student.fullName}...")
+      val result = portalRepository.assignRequestedCourseToStudent(
+        student = student,
+        courseId = request.courseId,
+        courseCode = request.courseCode,
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Assigned ${request.courseTitle} to ${student.fullName}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to assign requested course", isError = true)
+        },
+      )
+    }
+  }
+
   fun deleteStudent(student: StudentRecord) {
     if (!isSuperAdmin) return
     viewModelScope.launch {
@@ -689,7 +765,7 @@ class AdminPortalViewModel(
     instructor: String,
     description: String,
   ) {
-    if (!isSuperAdmin) return
+    if (!isSuperAdmin || isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Creating course...")
       val result = portalRepository.createCourse(title, code, category, instructor, description)
@@ -894,6 +970,7 @@ class AdminPortalViewModel(
     includeInPractice: Boolean = (testMode == TestMode.PRACTICE),
     includeInFinal: Boolean = (testMode != TestMode.PRACTICE),
   ) {
+    if (isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Saving MCQ question...")
       val result = portalRepository.addTestQuestion(
@@ -923,6 +1000,7 @@ class AdminPortalViewModel(
     includeInPractice: Boolean,
     includeInFinal: Boolean,
   ) {
+    if (isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Importing ${questions.size} MCQ questions to ${course.code}...")
       val result = portalRepository.addBulkTestQuestions(
@@ -1057,6 +1135,9 @@ class AdminPortalViewModel(
     passingScorePercent: Int = student.passingScorePercent,
     practiceAllowMultiple: Boolean = student.practiceAllowMultiple,
     reexamEnabled: Boolean = student.reexamEnabled,
+    practiceTestCourseIds: List<String>? = student.practiceTestCourseIds,
+    finalTestCourseIds: List<String>? = student.finalTestCourseIds,
+    reexamCourseIds: List<String>? = student.reexamCourseIds,
   ) {
     viewModelScope.launch {
       val result = portalRepository.updateStudentTestPermissions(
@@ -1070,6 +1151,9 @@ class AdminPortalViewModel(
         passingScorePercent = passingScorePercent,
         practiceAllowMultiple = practiceAllowMultiple,
         reexamEnabled = reexamEnabled,
+        practiceTestCourseIds = practiceTestCourseIds,
+        finalTestCourseIds = finalTestCourseIds,
+        reexamCourseIds = reexamCourseIds,
         actorRole = actorRole,
         actorName = actorName,
       )
@@ -1269,6 +1353,6 @@ class AdminPortalViewModel(
   private companion object {
     const val TAG = "AdminPortalVM"
     const val STOP_TIMEOUT_MILLIS = 5000L
-    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 90_000L
+    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 15 * 60_000L
   }
 }

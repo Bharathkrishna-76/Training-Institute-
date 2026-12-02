@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
@@ -377,6 +378,28 @@ fun GitHubReleasesIntegrationCard(
                 Spacer(Modifier.width(6.dp))
                 Text("Open Release on GitHub")
               }
+            }
+
+            val shareContext = androidx.compose.ui.platform.LocalContext.current
+            val inviteLinkUrl = apkAsset?.downloadUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+              ?: latestRelease.htmlUrl.takeIf { it.startsWith("https://", ignoreCase = true) }
+              ?: "https://github.com/${loadedState.repoSlug}/releases/latest"
+            PortalSoftActionButton(
+              onClick = {
+                PortalExportHelper.shareAppInviteLink(
+                  context = shareContext,
+                  versionName = latestRelease.versionName,
+                  downloadUrl = inviteLinkUrl,
+                )
+              },
+              accentColor = tokens.primaryAccent,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("github_share_apk_invite_button"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Share APK Invite Link", fontWeight = FontWeight.SemiBold)
             }
           }
         }

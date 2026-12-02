@@ -1,7 +1,12 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.example.BuildConfig
+import com.example.data.model.AppUpdateRelease
+import com.example.data.repository.GitHubReleaseConfigStore
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -179,6 +184,87 @@ object PortalExportHelper {
     }
   }
 
+  fun resolveApkInviteUrl(
+    context: Context,
+    appUpdateRelease: AppUpdateRelease? = null,
+    explicitUrl: String? = null,
+  ): String {
+    val cleanExplicit = explicitUrl?.trim().orEmpty()
+    if (cleanExplicit.startsWith("https://", ignoreCase = true)) {
+      return cleanExplicit
+    }
+    val releaseUrl = appUpdateRelease?.downloadUrl?.trim().orEmpty()
+    if (releaseUrl.startsWith("https://", ignoreCase = true)) {
+      return releaseUrl
+    }
+    val repoSlug = GitHubReleaseConfigStore.loadRepoSlug(context)
+      .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
+    return if (repoSlug.isNotBlank()) {
+      "https://github.com/$repoSlug/releases/latest"
+    } else {
+      ""
+    }
+  }
+
+  fun buildAppInviteMessage(
+    appName: String = "Institute Learning Portal",
+    versionName: String = BuildConfig.VERSION_NAME,
+    downloadUrl: String,
+  ): String = buildString {
+    appendLine("You're invited to join $appName (v$versionName)!")
+    appendLine()
+    if (downloadUrl.isNotBlank()) {
+      appendLine("Direct APK Download Link:")
+      appendLine(downloadUrl.trim())
+      appendLine()
+    }
+    appendLine("Quick Setup:")
+    appendLine("1. Download and install the APK on your Android device.")
+    appendLine("2. Open the app and tap Sign in with Google using your registered institute email.")
+  }.trim()
+
+  fun shareAppInviteLink(
+    context: Context,
+    appName: String = "Institute Learning Portal",
+    versionName: String = BuildConfig.VERSION_NAME,
+    downloadUrl: String,
+  ): Boolean {
+    if (downloadUrl.isBlank()) return false
+    val message = buildAppInviteMessage(
+      appName = appName,
+      versionName = versionName,
+      downloadUrl = downloadUrl,
+    )
+    return runCatching {
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "Invite: Download $appName v$versionName APK")
+        putExtra(Intent.EXTRA_TEXT, message)
+      }
+      val chooser = Intent.createChooser(intent, "Share APK Invite Link").apply {
+        if (context !is android.app.Activity) {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      }
+      context.startActivity(chooser)
+      true
+    }.getOrDefault(false)
+  }
+
+  fun copyAppInviteLink(
+    context: Context,
+    downloadUrl: String,
+    label: String = "APK Invite Link",
+  ): Boolean {
+    if (downloadUrl.isBlank()) return false
+    return runCatching {
+      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return false
+      clipboard.setPrimaryClip(ClipData.newPlainText(label, downloadUrl.trim()))
+      true
+    }.getOrDefault(false)
+  }
+
   private fun sharePlainText(context: Context, subject: String, body: String): Boolean {
     return runCatching {
       val intent = Intent(Intent.ACTION_SEND).apply {
@@ -186,13 +272,23 @@ object PortalExportHelper {
         putExtra(Intent.EXTRA_SUBJECT, subject)
         putExtra(Intent.EXTRA_TEXT, body)
       }
-      context.startActivity(Intent.createChooser(intent, "Share Report Card"))
+      val chooser = Intent.createChooser(intent, "Share Report Card").apply {
+        if (context !is android.app.Activity) {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      }
+      context.startActivity(chooser)
       true
     }.getOrDefault(false)
   }
 
-  private fun csvCell(raw: String): String {
-    val clean = raw.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
+  internal fun csvCell(raw: String): String {
+    val neutralized = if (raw.isNotEmpty() && raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+      "'$raw"
+    } else {
+      raw
+    }
+    val clean = neutralized.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
     return "\"$clean\""
   }
 }

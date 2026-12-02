@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedContent
@@ -176,11 +177,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object PortalFormatters {
-  private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+  private val dateFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+  }
 
   fun formatDate(epochMillis: Long): String {
     if (epochMillis <= 0L) return "Not set"
-    return dateFormat.format(Date(epochMillis))
+    return dateFormat.get()?.format(Date(epochMillis)) ?: "Not set"
   }
 
   fun formatFileSize(bytes: Long): String {
@@ -1366,47 +1369,91 @@ fun InAppDocumentPreviewDialog(
           }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          AndroidView(
-            factory = { ctx ->
-              WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.setSupportZoom(true)
-                settings.builtInZoomControls = true
-                settings.displayZoomControls = false
-                settings.loadWithOverviewMode = true
-                settings.useWideViewPort = true
-                isLongClickable = false
-                setOnLongClickListener { true }
-                setDownloadListener { _, _, _, _, _ -> }
-                webViewClient = object : WebViewClient() {
-                  override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                  ): Boolean {
-                    val host = request?.url?.host?.lowercase().orEmpty()
-                    val isAllowed = request?.url?.scheme == "https" &&
-                      (host == "drive.google.com" || host == "docs.google.com")
-                    return !isAllowed
-                  }
+        val safePreviewUrl = remember(previewUrl) {
+          val parsed = runCatching { android.net.Uri.parse(previewUrl.trim()) }.getOrNull()
+          val host = parsed?.host?.lowercase(Locale.US).orEmpty()
+          if (parsed?.scheme.equals("https", ignoreCase = true) && (host == "drive.google.com" || host == "docs.google.com")) {
+            previewUrl.trim()
+          } else {
+            null
+          }
+        }
 
-                  override fun onPageFinished(view: WebView?, url: String?) {
-                    isLoading = false
-                  }
-                }
-                webViewRef = this
-                loadUrl(previewUrl)
+        DisposableEffect(Unit) {
+          onDispose {
+            webViewRef?.let { wv ->
+              runCatching {
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.removeAllViews()
+                wv.destroy()
               }
-            },
-            update = { view ->
-              view.settings.textZoom = zoomPercent
-            },
-            modifier = Modifier.fillMaxSize(),
-          )
-          if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
+            webViewRef = null
+          }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          if (safePreviewUrl == null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              Text(
+                text = "Blocked untrusted document preview URL. Only HTTPS Google Drive/Docs links are permitted.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(24.dp),
+              )
+            }
+          } else {
+            AndroidView(
+              factory = { ctx ->
+                WebView(ctx).apply {
+                  settings.javaScriptEnabled = true
+                  settings.javaScriptCanOpenWindowsAutomatically = false
+                  settings.allowFileAccess = false
+                  settings.allowContentAccess = false
+                  @Suppress("DEPRECATION")
+                  settings.allowFileAccessFromFileURLs = false
+                  @Suppress("DEPRECATION")
+                  settings.allowUniversalAccessFromFileURLs = false
+                  settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                  settings.domStorageEnabled = false
+                  settings.setSupportZoom(true)
+                  settings.builtInZoomControls = true
+                  settings.displayZoomControls = false
+                  settings.loadWithOverviewMode = true
+                  settings.useWideViewPort = true
+                  isLongClickable = false
+                  setOnLongClickListener { true }
+                  setDownloadListener { _, _, _, _, _ -> }
+                  webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                      view: WebView?,
+                      request: WebResourceRequest?,
+                    ): Boolean {
+                      val host = request?.url?.host?.lowercase(Locale.US).orEmpty()
+                      val isAllowed = request?.url?.scheme.equals("https", ignoreCase = true) &&
+                        (host == "drive.google.com" || host == "docs.google.com")
+                      return !isAllowed
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                      isLoading = false
+                    }
+                  }
+                  webViewRef = this
+                  loadUrl(safePreviewUrl)
+                }
+              },
+              update = { view ->
+                view.settings.textZoom = zoomPercent
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+            if (isLoading) {
+              CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
           }
         }
       }
@@ -1547,7 +1594,9 @@ fun AnimatedExamTimer(
 }
 
 object PortalWishesCatalog {
-  private val todayFormatter = SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault())
+  private val todayFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault())
+  }
 
   private val generalWishes = listOf(
     "Wishing you a focused, productive, and joyful day of learning and growth.",
@@ -1574,7 +1623,7 @@ object PortalWishesCatalog {
     }
   }
 
-  fun formattedToday(): String = todayFormatter.format(Date())
+  fun formattedToday(): String = todayFormatter.get()?.format(Date()).orEmpty()
 
   fun dailyWish(roleLabel: String? = null, offset: Int = 0): String {
     val isFaculty = roleLabel?.lowercase()?.let {

@@ -7,12 +7,18 @@ import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
+import com.example.data.model.CourseCatalogEntry
 import com.example.data.model.CourseMaterial
+import com.example.data.model.CourseRequestRecord
+import com.example.data.model.CourseSuggestion
+import com.example.data.model.EmailValidationResult
+import com.example.data.model.EmailValidator
 import com.example.data.model.ExamAutoValidationReport
 import com.example.data.model.ExamValidationEngine
 import com.example.data.model.ParsedMcq
 import com.example.data.model.MaterialFileType
 import com.example.data.model.StaffMember
+import com.example.data.model.StudentEngagementEngine
 import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
@@ -26,6 +32,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
@@ -53,7 +60,7 @@ class PortalRepository(
 
   // --- STUDENT QUERIES & FIRST-TIME PROFILE SETUP ---
 
-  fun observeMyStudentRecord(email: String): Flow<StudentRecord?> = flow {
+  fun observeMyStudentRecordBase(email: String): Flow<StudentRecord?> = flow {
     val uid = requireUserId()
     val emailLower = normalizeEmail(email)
     require(emailLower.isNotBlank()) { "Student email must not be blank" }
@@ -104,6 +111,41 @@ class PortalRepository(
     )
   }
 
+  fun observeMyActivityLogs(email: String): Flow<List<ActivityLog>> = flow {
+    requireUserId()
+    val emailLower = normalizeEmail(email)
+    if (emailLower.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    emitAll(
+      db.collection("activity_logs")
+        .whereEqualTo("studentEmail", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            ActivityLog::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          )
+        }
+        .catch { error ->
+          if (error is CancellationException) throw error
+          emit(emptyList())
+        }
+    )
+  }
+
+  fun observeMyStudentRecord(email: String): Flow<StudentRecord?> =
+    kotlinx.coroutines.flow.combine(
+      observeMyStudentRecordBase(email),
+      observeMyActivityLogs(email),
+    ) { base, logs ->
+      val scopeLog = logs
+        .filter { it.action == StudentRecord.COURSE_SCOPE_LOG_ACTION && isTrustedScopeActorRole(it.actorRole) }
+        .maxByOrNull { it.createdAt?.seconds ?: 0L }
+      base?.let { mergeCourseScopeFromLog(it, scopeLog) }
+    }
+
   suspend fun fetchMyStudentRecordFromServer(email: String): Result<StudentRecord?> {
     val emailLower = normalizeEmail(email)
     if (emailLower.isBlank()) return Result.success(null)
@@ -111,6 +153,20 @@ class PortalRepository(
     val directDocId = "stu_${emailToKey(emailLower)}"
     return try {
       requireUserId()
+      val scopeLog = try {
+        db.collection("activity_logs")
+          .whereEqualTo("studentEmail", emailLower)
+          .get(Source.SERVER)
+          .await()
+          .toObjects(ActivityLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          .filter { it.action == StudentRecord.COURSE_SCOPE_LOG_ACTION && isTrustedScopeActorRole(it.actorRole) }
+          .maxByOrNull { it.createdAt?.seconds ?: 0L }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        null
+      }
+
       val directSnap = try {
         db.collection(path).document(directDocId).get(Source.SERVER).await()
       } catch (e: CancellationException) {
@@ -123,7 +179,7 @@ class PortalRepository(
         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
       )
       if (directRecord != null && directRecord.active) {
-        return Result.success(directRecord)
+        return Result.success(mergeCourseScopeFromLog(directRecord, scopeLog))
       }
 
       val querySnap = try {
@@ -144,13 +200,12 @@ class PortalRepository(
         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
       ).sortedByDescending { it.active }.firstOrNull()
 
-      Result.success(
-        when {
-          queriedRecord != null && queriedRecord.active -> queriedRecord
-          directRecord != null -> directRecord
-          else -> queriedRecord
-        }
-      )
+      val resolved = when {
+        queriedRecord != null && queriedRecord.active -> queriedRecord
+        directRecord != null -> directRecord
+        else -> queriedRecord
+      }
+      Result.success(resolved?.let { mergeCourseScopeFromLog(it, scopeLog) })
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -377,19 +432,59 @@ class PortalRepository(
   fun observeAllStudents(): Flow<List<StudentRecord>> = flow {
     val uid = requireUserId()
     val path = "students"
+    val studentsFlow = db.collection(path)
+      .snapshots()
+      .map { snapshot ->
+        snapshot.toObjects(
+          StudentRecord::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        ).sortedBy { it.fullName.lowercase() }
+      }
+      .catch { error ->
+        logStreamError(error, OperationType.LIST, path, uid)
+        throw error
+      }
+
+    val scopeLogsFlow = db.collection("activity_logs")
+      .whereEqualTo("action", StudentRecord.COURSE_SCOPE_LOG_ACTION)
+      .snapshots()
+      .map { snapshot ->
+        val logs = snapshot.toObjects(
+          ActivityLog::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        )
+        val byId = mutableMapOf<String, ActivityLog>()
+        val byEmail = mutableMapOf<String, ActivityLog>()
+        for (log in logs) {
+          if (!isTrustedScopeActorRole(log.actorRole)) continue
+          val ts = log.createdAt?.seconds ?: 0L
+          if (log.studentId.isNotBlank()) {
+            val prev = byId[log.studentId]
+            if (prev == null || ts >= (prev.createdAt?.seconds ?: 0L)) {
+              byId[log.studentId] = log
+            }
+          }
+          val emailKey = normalizeEmail(log.studentEmail)
+          if (emailKey.isNotBlank()) {
+            val prev = byEmail[emailKey]
+            if (prev == null || ts >= (prev.createdAt?.seconds ?: 0L)) {
+              byEmail[emailKey] = log
+            }
+          }
+        }
+        byId.toMap() to byEmail.toMap()
+      }
+      .catch {
+        this.emit(emptyMap<String, ActivityLog>() to emptyMap<String, ActivityLog>())
+      }
+
     emitAll(
-      db.collection(path)
-        .snapshots()
-        .map { snapshot ->
-          snapshot.toObjects(
-            StudentRecord::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-          ).sortedBy { it.fullName.lowercase() }
+      kotlinx.coroutines.flow.combine(studentsFlow, scopeLogsFlow) { students, (byId, byEmail) ->
+        students.map { student ->
+          val scopeLog = byId[student.id] ?: byEmail[normalizeEmail(student.email)]
+          mergeCourseScopeFromLog(student, scopeLog)
         }
-        .catch { error ->
-          logStreamError(error, OperationType.LIST, path, uid)
-          throw error
-        }
+      }
     )
   }
 
@@ -475,13 +570,14 @@ class PortalRepository(
     val path = "activity_logs"
     emitAll(
       db.collection(path)
+        .orderBy("createdAt", Query.Direction.DESCENDING)
+        .limit(150)
         .snapshots()
         .map { snapshot ->
           snapshot.toObjects(
             ActivityLog::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           ).sortedByDescending { it.createdAt?.seconds ?: 0L }
-            .take(150)
         }
         .catch { error ->
           logStreamError(error, OperationType.LIST, path, uid)
@@ -920,6 +1016,9 @@ class PortalRepository(
     passingScorePercent: Int = student.passingScorePercent,
     practiceAllowMultiple: Boolean = student.practiceAllowMultiple,
     reexamEnabled: Boolean = student.reexamEnabled,
+    practiceTestCourseIds: List<String>? = student.practiceTestCourseIds,
+    finalTestCourseIds: List<String>? = student.finalTestCourseIds,
+    reexamCourseIds: List<String>? = student.reexamCourseIds,
     actorRole: UserRole,
     actorName: String,
   ): Result<Unit> {
@@ -933,22 +1032,58 @@ class PortalRepository(
       val fMin = finalTimeLimitMinutes.coerceIn(0, 300)
       val passThreshold = passingScorePercent.coerceIn(10, 100)
 
-      db.collection("students").document(student.id)
-        .update(
-          mapOf(
-            "practiceTestEnabled" to practiceTestEnabled,
-            "finalTestEnabled" to finalTestEnabled,
-            "practiceQuestionLimit" to pQty,
-            "practiceTimeLimitMinutes" to pMin,
-            "finalQuestionLimit" to fQty,
-            "finalTimeLimitMinutes" to fMin,
-            "passingScorePercent" to passThreshold,
-            "practiceAllowMultiple" to practiceAllowMultiple,
-            "reexamEnabled" to reexamEnabled,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
+      val assignedSet = student.assignedCourseIds.toSet()
+      val cleanPracticeCourses = practiceTestCourseIds?.filter { it in assignedSet }?.distinct()?.take(50)
+      val cleanFinalCourses = finalTestCourseIds?.filter { it in assignedSet }?.distinct()?.take(50)
+      val cleanReexamCourses = reexamCourseIds?.filter { it in assignedSet }?.distinct()?.take(50)
+
+      val baseUpdates = mapOf(
+        "practiceTestEnabled" to practiceTestEnabled,
+        "finalTestEnabled" to finalTestEnabled,
+        "practiceQuestionLimit" to pQty,
+        "practiceTimeLimitMinutes" to pMin,
+        "finalQuestionLimit" to fQty,
+        "finalTimeLimitMinutes" to fMin,
+        "passingScorePercent" to passThreshold,
+        "practiceAllowMultiple" to practiceAllowMultiple,
+        "reexamEnabled" to reexamEnabled,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      val fullUpdates = baseUpdates.toMutableMap().apply {
+        if (cleanPracticeCourses != null) put("practiceTestCourseIds", cleanPracticeCourses)
+        if (cleanFinalCourses != null) put("finalTestCourseIds", cleanFinalCourses)
+        if (cleanReexamCourses != null) put("reexamCourseIds", cleanReexamCourses)
+      }
+
+      try {
+        db.collection("students").document(student.id)
+          .update(fullUpdates)
+          .await()
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && fullUpdates.size > baseUpdates.size) {
+          // Graceful backward compatibility when live deployed Firestore rules haven't added course-scope keys yet
+          db.collection("students").document(student.id)
+            .update(baseUpdates)
+            .await()
+        } else {
+          throw e
+        }
+      }
+
+      if (cleanPracticeCourses != null || cleanFinalCourses != null || cleanReexamCourses != null) {
+        logActivity(
+          actorRole = actorRole,
+          actorName = actorName,
+          studentId = student.id,
+          studentEmail = student.email,
+          action = StudentRecord.COURSE_SCOPE_LOG_ACTION,
+          details = StudentRecord.encodeCourseScopeLog(
+            practiceIds = cleanPracticeCourses,
+            finalIds = cleanFinalCourses,
+            reexamIds = cleanReexamCourses,
+          ),
         )
-        .await()
+      }
 
       val pMode = if (practiceAllowMultiple) "Multi-Attempt" else "1-Time"
       val pDesc = if (practiceTestEnabled) {
@@ -1129,15 +1264,20 @@ class PortalRepository(
     designation: String,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = normalizeEmail(email)
+    val emailCheck = EmailValidator.validate(
+      rawInput = email,
+      reservedMessage = "Super Admin email cannot be added as Staff",
+    )
+    val cleanEmail = when (emailCheck) {
+      is EmailValidationResult.Valid -> emailCheck.normalizedEmail
+      is EmailValidationResult.Invalid -> return Result.failure(IllegalArgumentException(emailCheck.message))
+      EmailValidationResult.Empty -> return Result.failure(IllegalArgumentException("Enter a valid Google email"))
+    }
     val cleanDept = department.trim()
     val cleanDesig = designation.trim()
 
     if (cleanName.length !in 2..100) {
       return Result.failure(IllegalArgumentException("Staff name must be 2 to 100 characters"))
-    }
-    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
-      return Result.failure(IllegalArgumentException("Enter a valid Google email"))
     }
     if (cleanDept.isBlank() || cleanDesig.isBlank()) {
       return Result.failure(IllegalArgumentException("Department and designation are required"))
@@ -1147,6 +1287,13 @@ class PortalRepository(
     val docRef = db.collection("staff").document(staffDocId)
     return try {
       val uid = requireUserId()
+      if (hasStudentWithEmail(cleanEmail)) {
+        return Result.failure(
+          IllegalArgumentException(
+            "This email ID is already enrolled as a Student. Staff and Student cannot share the same email."
+          )
+        )
+      }
       val existingSnap = try {
         docRef.get(Source.SERVER).await()
       } catch (e: CancellationException) {
@@ -1340,16 +1487,21 @@ class PortalRepository(
     active: Boolean = true,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = normalizeEmail(email)
+    val emailCheck = EmailValidator.validate(
+      rawInput = email,
+      reservedMessage = "Super Admin email cannot be enrolled as a Student",
+    )
+    val cleanEmail = when (emailCheck) {
+      is EmailValidationResult.Valid -> emailCheck.normalizedEmail
+      is EmailValidationResult.Invalid -> return Result.failure(IllegalArgumentException(emailCheck.message))
+      EmailValidationResult.Empty -> return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
+    }
     val cleanPhone = phone.trim()
     val cleanBatch = batchName.trim()
     val cleanEnroll = enrollmentNumber.trim()
 
     if (cleanName.length !in 2..100) {
       return Result.failure(IllegalArgumentException("Name must be 2 to 100 characters"))
-    }
-    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
-      return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
     }
     if (cleanEnroll.length !in 1..40) {
       return Result.failure(IllegalArgumentException("Enrollment number is required"))
@@ -1362,6 +1514,13 @@ class PortalRepository(
     var targetPath = "students/$deterministicId"
     return try {
       requireUserId()
+      if (hasStaffWithEmail(cleanEmail)) {
+        return Result.failure(
+          IllegalArgumentException(
+            "This email ID is already registered as Staff. Student and Staff cannot share the same email."
+          )
+        )
+      }
       val uniqueCourseIds = assignedCourseIds.distinct().take(50)
 
       // Check if a student doc for this email already exists (deterministic or legacy random ID)
@@ -1480,20 +1639,32 @@ class PortalRepository(
     active: Boolean,
   ): Result<Unit> {
     val cleanName = fullName.trim()
-    val cleanEmail = normalizeEmail(email)
+    val emailCheck = EmailValidator.validate(
+      rawInput = email,
+      reservedMessage = "Super Admin email cannot be enrolled as a Student",
+    )
+    val cleanEmail = when (emailCheck) {
+      is EmailValidationResult.Valid -> emailCheck.normalizedEmail
+      is EmailValidationResult.Invalid -> return Result.failure(IllegalArgumentException(emailCheck.message))
+      EmailValidationResult.Empty -> return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
+    }
     val oldEmail = normalizeEmail(existingStudent.email)
 
     if (cleanName.length !in 2..100) {
       return Result.failure(IllegalArgumentException("Name must be 2 to 100 characters"))
-    }
-    if (cleanEmail.length !in 3..150 || !cleanEmail.contains("@")) {
-      return Result.failure(IllegalArgumentException("Enter a valid Google email address"))
     }
 
     val docPath = "students/${existingStudent.id}"
     return try {
       requireUserId()
       require(existingStudent.id.isNotBlank()) { "Student ID required" }
+      if (hasStaffWithEmail(cleanEmail)) {
+        return Result.failure(
+          IllegalArgumentException(
+            "This email ID is already registered as Staff. Student and Staff cannot share the same email."
+          )
+        )
+      }
       val newCourses = assignedCourseIds.distinct().take(50)
       val oldCourses = existingStudent.assignedCourseIds.distinct()
 
@@ -1644,6 +1815,19 @@ class PortalRepository(
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       docRef.set(payload).await()
+      syncCourseCatalogEntrySafe(
+        Course(
+          id = docRef.id,
+          title = cleanTitle,
+          code = cleanCode,
+          category = cleanCategory,
+          instructor = cleanInstructor,
+          description = description.trim().take(1000),
+          materialCount = 0L,
+          practiceQuestionCount = 0L,
+          finalQuestionCount = 0L,
+        )
+      )
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
         actorName = auth.currentUser?.displayName ?: "Super Admin",
@@ -1677,6 +1861,9 @@ class PortalRepository(
         val batch = db.batch()
         chunk.forEach { batch.delete(it) }
         batch.commit().await()
+      }
+      runCatching {
+        db.collection("course_catalog").document(course.id).delete().await()
       }
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -2092,6 +2279,289 @@ class PortalRepository(
     actorName = actorName,
   )
 
+  private suspend fun hasStaffWithEmail(cleanEmail: String): Boolean {
+    val staffDocId = emailToKey(cleanEmail)
+    val directSnap = try {
+      db.collection("staff").document(staffDocId).get(Source.SERVER).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      try {
+        db.collection("staff").document(staffDocId).get().await()
+      } catch (_: Exception) {
+        null
+      }
+    }
+    if (directSnap != null && directSnap.exists()) return true
+
+    val querySnap = try {
+      db.collection("staff")
+        .whereEqualTo("email", cleanEmail)
+        .limit(1)
+        .get(Source.SERVER)
+        .await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      try {
+        db.collection("staff")
+          .whereEqualTo("email", cleanEmail)
+          .limit(1)
+          .get()
+          .await()
+      } catch (_: Exception) {
+        null
+      }
+    }
+    return querySnap != null && !querySnap.isEmpty
+  }
+
+  private suspend fun hasStudentWithEmail(cleanEmail: String): Boolean {
+    val studentDocId = "stu_${emailToKey(cleanEmail)}"
+    val directSnap = try {
+      db.collection("students").document(studentDocId).get(Source.SERVER).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      try {
+        db.collection("students").document(studentDocId).get().await()
+      } catch (_: Exception) {
+        null
+      }
+    }
+    if (directSnap != null && directSnap.exists()) return true
+
+    val querySnap = try {
+      db.collection("students")
+        .whereEqualTo("email", cleanEmail)
+        .limit(1)
+        .get(Source.SERVER)
+        .await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      try {
+        db.collection("students")
+          .whereEqualTo("email", cleanEmail)
+          .limit(1)
+          .get()
+          .await()
+      } catch (_: Exception) {
+        null
+      }
+    }
+    return querySnap != null && !querySnap.isEmpty
+  }
+
+  internal fun mergeCourseScopeFromLog(
+    student: StudentRecord,
+    scopeLog: ActivityLog?,
+  ): StudentRecord = Companion.mergeTrustedCourseScopeFromLog(student, scopeLog)
+
+  // --- STUDENT ENGAGEMENT: LOGIN STREAKS, COURSE CATALOG & COURSE REQUESTS ---
+
+  fun observeCourseCatalogForStudents(): Flow<List<CourseCatalogEntry>> = flow {
+    requireUserId()
+    emitAll(
+      db.collection("course_catalog")
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            CourseCatalogEntry::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedBy { it.code.lowercase() }
+        }
+        .catch { error ->
+          if (error is CancellationException) throw error
+          // Graceful fallback if deployed Firestore rules have not added course_catalog yet
+          emit(emptyList())
+        }
+    )
+  }
+
+  fun observeMyLoginActivityDates(email: String): Flow<Set<String>> = flow {
+    requireUserId()
+    val emailLower = normalizeEmail(email)
+    if (emailLower.isBlank()) {
+      emit(emptySet())
+      return@flow
+    }
+    emitAll(
+      db.collection("activity_logs")
+        .whereEqualTo("studentEmail", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          val logs = snapshot.toObjects(
+            ActivityLog::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          )
+          StudentEngagementEngine.extractDateKeysFromLogs(logs)
+        }
+        .catch { error ->
+          if (error is CancellationException) throw error
+          emit(emptySet())
+        }
+    )
+  }
+
+  fun observeMyCourseRequests(email: String): Flow<List<CourseRequestRecord>> = flow {
+    requireUserId()
+    val emailLower = normalizeEmail(email)
+    if (emailLower.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    emitAll(
+      db.collection("activity_logs")
+        .whereEqualTo("studentEmail", emailLower)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            ActivityLog::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          )
+            .mapNotNull { StudentEngagementEngine.decodeCourseRequestLog(it) }
+            .sortedByDescending { it.createdAtMillis }
+        }
+        .catch { error ->
+          if (error is CancellationException) throw error
+          emit(emptyList())
+        }
+    )
+  }
+
+  suspend fun recordDailyLoginStreak(
+    studentId: String,
+    studentEmail: String,
+    actorName: String,
+    dateKey: String,
+  ) {
+    val emailLower = normalizeEmail(studentEmail)
+    if (emailLower.isBlank()) return
+    logActivity(
+      actorRole = UserRole.STUDENT,
+      actorName = actorName,
+      studentId = studentId,
+      studentEmail = emailLower,
+      action = StudentEngagementEngine.ACTION_LOGIN_STREAK,
+      details = StudentEngagementEngine.encodeStreakDetails(dateKey),
+    )
+  }
+
+  suspend fun requestSuggestedCourse(
+    studentId: String,
+    studentEmail: String,
+    actorName: String,
+    suggestion: CourseSuggestion,
+    note: String = "",
+  ): Result<Unit> {
+    val emailLower = normalizeEmail(studentEmail)
+    if (emailLower.isBlank()) {
+      return Result.failure(IllegalArgumentException("Signed-in student email is required."))
+    }
+    val user = auth.currentUser
+      ?: return Result.failure(IllegalStateException("User must be signed in."))
+    val logRef = db.collection("activity_logs").document()
+    return try {
+      val details = StudentEngagementEngine.encodeCourseRequestDetails(
+        courseId = suggestion.courseId,
+        courseCode = suggestion.code,
+        courseTitle = suggestion.title,
+        note = note,
+      )
+      val payload = mapOf(
+        "actorUid" to user.uid,
+        "actorEmail" to emailLower.take(150),
+        "actorName" to actorName.trim().ifBlank { "Student" }.take(100),
+        "actorRole" to UserRole.STUDENT.name,
+        "studentId" to studentId.take(128),
+        "studentEmail" to emailLower.take(150),
+        "action" to StudentEngagementEngine.ACTION_COURSE_REQUEST,
+        "details" to details,
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+      logRef.set(payload).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, logRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun assignRequestedCourseToStudent(
+    student: StudentRecord,
+    courseId: String,
+    courseCode: String,
+  ): Result<Unit> {
+    if (student.id.isBlank() || courseId.isBlank()) {
+      return Result.failure(IllegalArgumentException("Student and course are required."))
+    }
+    val emailLower = normalizeEmail(student.email)
+    val updatedCourses = (student.assignedCourseIds + courseId).distinct().take(50)
+    return try {
+      requireUserId()
+      db.collection("students").document(student.id)
+        .update(
+          mapOf(
+            "assignedCourseIds" to updatedCourses,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      syncEmailToCoursesSafe(
+        addedCourseIds = listOf(courseId),
+        removedCourseIds = emptyList(),
+        emailLower = emailLower,
+      )
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        studentId = student.id,
+        studentEmail = emailLower,
+        action = "APPROVE_COURSE_REQUEST",
+        details = "Assigned requested course $courseCode to ${student.fullName}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "students/${student.id}")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun syncAllCoursesToCatalogSafe(courses: List<Course>) {
+    if (auth.currentUser == null || courses.isEmpty()) return
+    for (course in courses) {
+      syncCourseCatalogEntrySafe(course)
+    }
+  }
+
+  private suspend fun syncCourseCatalogEntrySafe(course: Course) {
+    if (course.id.isBlank()) return
+    try {
+      val payload = mapOf(
+        "courseId" to course.id,
+        "title" to course.title.trim().take(120),
+        "code" to course.code.trim().uppercase().take(30),
+        "category" to course.category.trim().ifBlank { "General" }.take(60),
+        "instructor" to course.instructor.trim().ifBlank { "Institute Faculty" }.take(80),
+        "description" to course.description.trim().take(1000),
+        "materialCount" to course.materialCount.coerceAtLeast(0L),
+        "practiceQuestionCount" to course.practiceQuestionCount.coerceAtLeast(0L),
+        "finalQuestionCount" to course.finalQuestionCount.coerceAtLeast(0L),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      db.collection("course_catalog").document(course.id).set(payload).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      // Ignore gracefully when deployed Firestore rules do not yet include course_catalog
+    }
+  }
+
   private fun logStreamError(
     error: Throwable,
     operationType: OperationType,
@@ -2114,5 +2584,32 @@ class PortalRepository(
 
     fun emailToKey(email: String): String =
       normalizeEmail(email).replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+
+    internal fun isTrustedScopeActorRole(actorRole: String?): Boolean {
+      val clean = actorRole?.trim().orEmpty()
+      return clean.equals(UserRole.SUPER_ADMIN.name, ignoreCase = true) ||
+        clean.equals(UserRole.STAFF.name, ignoreCase = true)
+    }
+
+    internal fun mergeTrustedCourseScopeFromLog(
+      student: StudentRecord,
+      scopeLog: ActivityLog?,
+    ): StudentRecord {
+      if (scopeLog == null || !isTrustedScopeActorRole(scopeLog.actorRole)) return student
+      val decoded = StudentRecord.decodeCourseScopeLog(scopeLog.details) ?: return student
+      val docHasNativeFields = student.practiceTestCourseIds != null ||
+        student.finalTestCourseIds != null ||
+        student.reexamCourseIds != null
+      val logSeconds = scopeLog.createdAt?.seconds ?: 0L
+      val docSeconds = student.updatedAt?.seconds ?: 0L
+      if (!docHasNativeFields || logSeconds >= docSeconds) {
+        return student.copy(
+          practiceTestCourseIds = decoded.first ?: student.practiceTestCourseIds,
+          finalTestCourseIds = decoded.second ?: student.finalTestCourseIds,
+          reexamCourseIds = decoded.third ?: student.reexamCourseIds,
+        )
+      }
+      return student
+    }
   }
 }

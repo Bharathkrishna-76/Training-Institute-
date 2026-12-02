@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -142,7 +143,12 @@ import com.example.R
 import com.example.data.local.StudyPreferences
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
+import com.example.data.model.CourseCatalogEntry
 import com.example.data.model.CourseMaterial
+import com.example.data.model.CourseRequestRecord
+import com.example.data.model.CourseSuggestion
+import com.example.data.model.ImprovementActionType
+import com.example.data.model.StudentEngagementEngine
 import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.ThemePreference
@@ -198,9 +204,12 @@ import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.PortalWishesCatalog
+import com.example.ui.components.ChooseCourseRequestDialog
 import com.example.ui.components.SecureDialogWindowFlag
+import com.example.ui.components.StudentLoginStreakCard
 import com.example.ui.components.StudentStudyHubCard
 import com.example.ui.components.StudyFocusTimerDialog
+import com.example.ui.components.SuggestedCoursesSection
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
@@ -246,6 +255,9 @@ fun StudentPortalScreen(
   val examSessionState by viewModel.examSessionState.collectAsStateWithLifecycle()
   val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
   val isRefreshingEnrollment by viewModel.isRefreshingEnrollment.collectAsStateWithLifecycle()
+  val courseCatalogEntries by viewModel.courseCatalogState.collectAsStateWithLifecycle()
+  val serverLoginDates by viewModel.serverLoginDatesState.collectAsStateWithLifecycle()
+  val serverCourseRequests by viewModel.serverCourseRequestsState.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showUpdateDialog by remember { mutableStateOf(false) }
@@ -280,6 +292,10 @@ fun StudentPortalScreen(
   val enrolledCourses = (enrolledCoursesState as? UiState.Success)?.data.orEmpty()
   val selectedCourse = enrolledCourses.firstOrNull { it.id == selectedCourseId }
   val isUpdateAvailable = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
+
+  LaunchedEffect(userKey, studentRecord?.id) {
+    viewModel.syncDailyLoginStreak(context, studentRecord?.id.orEmpty())
+  }
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
@@ -883,6 +899,26 @@ fun StudentPortalScreen(
                           }
                         }
                       },
+                      courseCatalog = courseCatalogEntries,
+                      serverLoginDates = serverLoginDates,
+                      serverCourseRequests = serverCourseRequests,
+                      onRecordCheckIn = {
+                        viewModel.syncDailyLoginStreak(context, studentRecord?.id.orEmpty())
+                      },
+                      onRequestSuggestedCourse = { suggestion, note, onResult ->
+                        viewModel.requestCourseChoice(
+                          context = context,
+                          studentId = studentRecord?.id.orEmpty(),
+                          suggestion = suggestion,
+                          note = note,
+                          onResult = onResult,
+                        )
+                      },
+                      onShowMessage = { msg ->
+                        coroutineScope.launch {
+                          snackbarHostState.showSnackbar(msg)
+                        }
+                      },
                     )
                     2 -> {
                       val activeStudent = studentRecord
@@ -1066,6 +1102,16 @@ internal fun StudentTestsTab(
         }
       }
 
+      val visibleExamCourses = courses.filter { course ->
+        val showPractice = (selectedExamCategory == "all" || selectedExamCategory == "practice") &&
+          studentRecord.isCourseAllowedForTest(course.id, TestMode.PRACTICE)
+        val showFinal = (selectedExamCategory == "all" || selectedExamCategory == "final") &&
+          studentRecord.isCourseAllowedForTest(course.id, TestMode.FINAL)
+        val showReexam = (selectedExamCategory == "all" || selectedExamCategory == "final") &&
+          studentRecord.isCourseAllowedForTest(course.id, TestMode.REEXAM)
+        showPractice || showFinal || showReexam
+      }
+
       if (courses.isEmpty()) {
         item {
           TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
@@ -1076,11 +1122,24 @@ internal fun StudentTestsTab(
             )
           }
         }
+      } else if (visibleExamCourses.isEmpty()) {
+        item {
+          TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+              text = "No courses are currently selected for this exam. Ask Staff or Super Admin to select a course for you.",
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.padding(18.dp),
+            )
+          }
+        }
       } else {
-        items(courses, key = { "exam_course_${it.id}" }) { course ->
-          val showPractice = (selectedExamCategory == "all" || selectedExamCategory == "practice") && studentRecord.practiceTestEnabled
-          val showFinal = (selectedExamCategory == "all" || selectedExamCategory == "final") && studentRecord.finalTestEnabled
-          val showReexam = (selectedExamCategory == "all" || selectedExamCategory == "final") && studentRecord.reexamEnabled
+        items(visibleExamCourses, key = { "exam_course_${it.id}" }) { course ->
+          val showPractice = (selectedExamCategory == "all" || selectedExamCategory == "practice") &&
+            studentRecord.isCourseAllowedForTest(course.id, TestMode.PRACTICE)
+          val showFinal = (selectedExamCategory == "all" || selectedExamCategory == "final") &&
+            studentRecord.isCourseAllowedForTest(course.id, TestMode.FINAL)
+          val showReexam = (selectedExamCategory == "all" || selectedExamCategory == "final") &&
+            studentRecord.isCourseAllowedForTest(course.id, TestMode.REEXAM)
 
           if (showPractice || showFinal || showReexam) {
             AccentRailCard(
@@ -1694,18 +1753,24 @@ internal fun OnlineMcqExamDialog(
             )
 
             // Quick question pills
+            val isPracticeMode = examSessionState.testMode == TestMode.PRACTICE
+            val revealPracticeAnswer = isPracticeMode && chosenIndex != null
+
             LazyRow(
               contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              itemsIndexed(examSessionState.questions) { idx, _ ->
+              itemsIndexed(examSessionState.questions) { idx, qItem ->
                 val isCurrent = idx == examSessionState.currentIndex
-                val isAnswered = examSessionState.selectedAnswers.containsKey(idx)
+                val ansForIdx = examSessionState.selectedAnswers[idx]
+                val isAnswered = ansForIdx != null
+                val isPracticeWrong = isPracticeMode && isAnswered && ansForIdx != qItem.correctShuffledIndex
                 Surface(
                   onClick = { onGoToQuestion(idx) },
                   shape = RoundedCornerShape(10.dp),
                   color = when {
                     isCurrent -> MaterialTheme.colorScheme.primary
+                    isPracticeWrong -> tokens.dangerBg
                     isAnswered -> tokens.successBg
                     else -> MaterialTheme.colorScheme.surfaceVariant
                   },
@@ -1721,6 +1786,7 @@ internal fun OnlineMcqExamDialog(
                       fontWeight = FontWeight.Bold,
                       color = when {
                         isCurrent -> MaterialTheme.colorScheme.onPrimary
+                        isPracticeWrong -> tokens.dangerText
                         isAnswered -> tokens.successText
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                       },
@@ -1751,16 +1817,30 @@ internal fun OnlineMcqExamDialog(
 
               currentItem.shuffledOptions.forEachIndexed { optIdx, optionText ->
                 val selected = chosenIndex == optIdx
+                val isCorrectOption = optIdx == currentItem.correctShuffledIndex
+                val isWrongSelected = revealPracticeAnswer && selected && !isCorrectOption
+                val isCorrectRevealed = revealPracticeAnswer && isCorrectOption
+
+                val optionBg = when {
+                  isCorrectRevealed -> tokens.successBg
+                  isWrongSelected -> tokens.dangerBg
+                  selected -> MaterialTheme.colorScheme.primaryContainer
+                  else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                }
+                val optionBorder = when {
+                  isCorrectRevealed -> BorderStroke(1.5.dp, tokens.successText)
+                  isWrongSelected -> BorderStroke(1.5.dp, tokens.dangerText)
+                  else -> null
+                }
+                val optionClickable = !examSessionState.isSubmitting && !revealPracticeAnswer
+
                 Surface(
                   shape = MaterialTheme.shapes.medium,
-                  color = if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                  } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                  },
+                  color = optionBg,
+                  border = optionBorder,
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !examSessionState.isSubmitting) {
+                    .clickable(enabled = optionClickable) {
                       onSelectAnswer(examSessionState.currentIndex, optIdx)
                     }
                     .testTag("exam_option_${examSessionState.currentIndex}_$optIdx"),
@@ -1773,8 +1853,9 @@ internal fun OnlineMcqExamDialog(
                   ) {
                     RadioButton(
                       selected = selected,
+                      enabled = optionClickable,
                       onClick = {
-                        if (!examSessionState.isSubmitting) {
+                        if (optionClickable) {
                           onSelectAnswer(examSessionState.currentIndex, optIdx)
                         }
                       },
@@ -1783,8 +1864,83 @@ internal fun OnlineMcqExamDialog(
                     Text(
                       text = "${optionLabels.getOrElse(optIdx) { "${optIdx + 1}" }}. $optionText",
                       style = MaterialTheme.typography.bodyLarge,
-                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                      fontWeight = if (selected || isCorrectRevealed) FontWeight.SemiBold else FontWeight.Normal,
+                      color = when {
+                        isCorrectRevealed -> tokens.successText
+                        isWrongSelected -> tokens.dangerText
+                        else -> MaterialTheme.colorScheme.onSurface
+                      },
+                      modifier = Modifier.weight(1f),
                     )
+                    if (isCorrectRevealed) {
+                      Spacer(Modifier.width(6.dp))
+                      Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "Correct Answer",
+                        tint = tokens.successText,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    } else if (isWrongSelected) {
+                      Spacer(Modifier.width(6.dp))
+                      Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Incorrect Selection",
+                        tint = tokens.dangerText,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    }
+                  }
+                }
+              }
+
+              // Practice Test ONLY: Reveal the correct answer immediately for every question once answered
+              if (revealPracticeAnswer) {
+                val answeredCorrectly = chosenIndex == currentItem.correctShuffledIndex
+                val correctLabel = optionLabels.getOrElse(currentItem.correctShuffledIndex) {
+                  "${currentItem.correctShuffledIndex + 1}"
+                }
+                val correctOptionText = currentItem.shuffledOptions.getOrNull(currentItem.correctShuffledIndex).orEmpty()
+                Surface(
+                  color = if (answeredCorrectly) tokens.successBg else tokens.dangerBg,
+                  border = BorderStroke(
+                    1.dp,
+                    if (answeredCorrectly) tokens.successText else tokens.dangerText,
+                  ),
+                  shape = MaterialTheme.shapes.medium,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("practice_answer_reveal_banner"),
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Icon(
+                      imageVector = if (answeredCorrectly) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
+                      contentDescription = null,
+                      tint = if (answeredCorrectly) tokens.successText else tokens.dangerText,
+                      modifier = Modifier.size(22.dp),
+                    )
+                    Column(
+                      modifier = Modifier.weight(1f),
+                      verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                      Text(
+                        text = if (answeredCorrectly) "Correct Answer!" else "Incorrect Answer",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (answeredCorrectly) tokens.successText else tokens.dangerText,
+                      )
+                      Text(
+                        text = "Correct Answer: $correctLabel. $correctOptionText",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.successText,
+                      )
+                    }
                   }
                 }
               }
@@ -1969,6 +2125,14 @@ internal fun StudentCoursesTab(
   onNavigateToTab: (Int) -> Unit = {},
   isRefreshingAccess: Boolean = false,
   onRefreshRole: () -> Unit = {},
+  courseCatalog: List<CourseCatalogEntry> = emptyList(),
+  serverLoginDates: Set<String> = emptySet(),
+  serverCourseRequests: List<CourseRequestRecord> = emptyList(),
+  onRecordCheckIn: () -> Unit = {},
+  onRequestSuggestedCourse: (CourseSuggestion, String, (Boolean, String) -> Unit) -> Unit = { _, _, cb ->
+    cb(true, "Saved your course choice.")
+  },
+  onShowMessage: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val tokens = LocalPortalGlassTokens.current
@@ -1986,7 +2150,90 @@ internal fun StudentCoursesTab(
   var focusMinutesCompleted by remember(userKey) {
     mutableIntStateOf(StudyPreferences.loadFocusMinutes(context, userKey))
   }
+  var localLoginDates by remember(userKey) {
+    mutableStateOf(StudyPreferences.loadLoginDates(context, userKey))
+  }
+  var localBestStreak by remember(userKey) {
+    mutableIntStateOf(StudyPreferences.loadBestStreak(context, userKey))
+  }
+  var localRequestedCourseIds by remember(userKey) {
+    mutableStateOf(StudyPreferences.loadRequestedCourseIds(context, userKey))
+  }
+  var pendingChoiceSuggestion by remember { mutableStateOf<CourseSuggestion?>(null) }
+  var isSubmittingCourseChoice by remember { mutableStateOf(false) }
   var showFocusTimerDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(serverLoginDates) {
+    if (serverLoginDates.isNotEmpty()) {
+      localLoginDates = localLoginDates + serverLoginDates
+    }
+  }
+
+  val handleCheckIn: () -> Unit = {
+    val (dates, best) = StudyPreferences.recordLoginDate(context, userKey)
+    localLoginDates = dates + serverLoginDates
+    localBestStreak = maxOf(localBestStreak, best)
+    onRecordCheckIn()
+    onShowMessage("Today's login strike recorded! Streak: ${maxOf(1, localBestStreak)} day(s).")
+  }
+
+  val mergedLoginDates = remember(localLoginDates, serverLoginDates) {
+    localLoginDates + serverLoginDates
+  }
+  val requestedIds = remember(localRequestedCourseIds, serverCourseRequests) {
+    localRequestedCourseIds + serverCourseRequests.map { it.courseId }.filter { it.isNotBlank() }
+  }
+  val requestedTitles = remember(serverCourseRequests) {
+    serverCourseRequests.map { it.courseTitle.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+  }
+  val streakSummary = remember(
+    mergedLoginDates,
+    localBestStreak,
+    focusSessionsCompleted,
+    focusMinutesCompleted,
+    enrolledList.size,
+    requestedIds.size,
+    studentData,
+  ) {
+    StudentEngagementEngine.computeStreakSummary(
+      loginDateKeys = mergedLoginDates,
+      savedBestStreak = localBestStreak,
+      focusSessionsCompleted = focusSessionsCompleted,
+      focusMinutesCompleted = focusMinutesCompleted,
+      enrolledCoursesCount = enrolledList.size,
+      requestedCoursesCount = requestedIds.size,
+      studentRecord = studentData,
+    )
+  }
+  val courseSuggestions = remember(courseCatalog, enrolledList, requestedIds, requestedTitles) {
+    StudentEngagementEngine.buildCourseSuggestions(
+      catalogEntries = courseCatalog,
+      enrolledCourses = enrolledList,
+      requestedCourseIds = requestedIds,
+      requestedCourseTitles = requestedTitles,
+    )
+  }
+
+  pendingChoiceSuggestion?.let { chosen ->
+    ChooseCourseRequestDialog(
+      suggestion = chosen,
+      isSubmitting = isSubmittingCourseChoice,
+      onConfirm = { note ->
+        isSubmittingCourseChoice = true
+        onRequestSuggestedCourse(chosen, note) { ok, msg ->
+          isSubmittingCourseChoice = false
+          if (ok) {
+            localRequestedCourseIds = StudyPreferences.recordRequestedCourseId(context, userKey, chosen.courseId)
+            pendingChoiceSuggestion = null
+          }
+          onShowMessage(msg)
+        }
+      },
+      onDismiss = {
+        if (!isSubmittingCourseChoice) pendingChoiceSuggestion = null
+      },
+    )
+  }
 
   if (showFocusTimerDialog) {
     StudyFocusTimerDialog(
@@ -2060,7 +2307,6 @@ internal fun StudentCoursesTab(
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
-      .imePadding()
       .testTag("student_courses_lazy_list"),
     contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(if (metrics.isVeryCompactWidth) 6.dp else 14.dp),
@@ -2091,6 +2337,29 @@ internal fun StudentCoursesTab(
           focusMinutesCompleted = focusMinutesCompleted,
           onOpenFocusTimer = { showFocusTimerDialog = true },
         )
+      }
+
+      if (selectedViewCategory == "focus") {
+        item(key = "student_login_streak_focus_section") {
+          StudentLoginStreakCard(
+            summary = streakSummary,
+            onCheckInNow = handleCheckIn,
+            onImprovementAction = { actionType ->
+              when (actionType) {
+                ImprovementActionType.DAILY_CHECK_IN -> handleCheckIn()
+                ImprovementActionType.FOCUS_TIMER -> showFocusTimerDialog = true
+                ImprovementActionType.TAKE_PRACTICE -> {
+                  if (studentData?.hasAnyTestPermission() == true) {
+                    onNavigateToTab(2)
+                  } else {
+                    onShowMessage("Ask your Staff or Admin to enable Practice Tests for your account.")
+                  }
+                }
+                ImprovementActionType.EXPLORE_COURSES -> selectedViewCategory = "courses"
+              }
+            },
+          )
+        }
       }
 
       when (studentRecordState) {
@@ -2215,6 +2484,38 @@ internal fun StudentCoursesTab(
             }
           }
         }
+      }
+
+      if (courseSuggestions.isNotEmpty()) {
+        item(key = "suggested_courses_block") {
+          SuggestedCoursesSection(
+            suggestions = courseSuggestions,
+            onChooseCourse = { suggestion -> pendingChoiceSuggestion = suggestion },
+          )
+        }
+      }
+    }
+
+    if (selectedViewCategory == "all") {
+      item(key = "student_login_streak_section") {
+        StudentLoginStreakCard(
+          summary = streakSummary,
+          onCheckInNow = handleCheckIn,
+          onImprovementAction = { actionType ->
+            when (actionType) {
+              ImprovementActionType.DAILY_CHECK_IN -> handleCheckIn()
+              ImprovementActionType.FOCUS_TIMER -> showFocusTimerDialog = true
+              ImprovementActionType.TAKE_PRACTICE -> {
+                if (studentData?.hasAnyTestPermission() == true) {
+                  onNavigateToTab(2)
+                } else {
+                  onShowMessage("Ask your Staff or Admin to enable Practice Tests for your account.")
+                }
+              }
+              ImprovementActionType.EXPLORE_COURSES -> selectedViewCategory = "courses"
+            }
+          },
+        )
       }
     }
   }

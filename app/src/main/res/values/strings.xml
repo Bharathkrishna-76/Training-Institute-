@@ -8,4 +8,9 @@
     <string name="role_student">Student</string>
     <string name="profile_setup_title">Complete Your Student Profile</string>
     <string name="profile_setup_subtitle">Welcome to the Institute Learning Portal. Please confirm your details to unlock your assigned courses.</string>
+    <string name="firebase_config_missing_title">Firebase Configuration Missing</string>
+    <string name="firebase_config_missing_message">This build is missing Firebase app configuration (google-services.json). Please rebuild with valid Firebase credentials.</string>
+    <string name="streak_card_title">Login Strike &amp; Badges</string>
+    <string name="suggested_courses_title">Suggested Courses for You</string>
+    <string name="share_apk_invite_label">Share APK Invite Link</string>
 </resources>

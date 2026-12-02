@@ -122,6 +122,9 @@ service cloud.firestore {
              (!('finalAttemptsUsed' in data) || (data.finalAttemptsUsed is int && data.finalAttemptsUsed >= 0 && data.finalAttemptsUsed <= 10000)) &&
              (!('reexamEnabled' in data) || data.reexamEnabled is bool) &&
              (!('reexamAttemptsUsed' in data) || (data.reexamAttemptsUsed is int && data.reexamAttemptsUsed >= 0 && data.reexamAttemptsUsed <= 10000)) &&
+             (!('practiceTestCourseIds' in data) || (data.practiceTestCourseIds is list && data.practiceTestCourseIds.size() <= 50 && (data.practiceTestCourseIds.size() == 0 || data.practiceTestCourseIds[0] is string))) &&
+             (!('finalTestCourseIds' in data) || (data.finalTestCourseIds is list && data.finalTestCourseIds.size() <= 50 && (data.finalTestCourseIds.size() == 0 || data.finalTestCourseIds[0] is string))) &&
+             (!('reexamCourseIds' in data) || (data.reexamCourseIds is list && data.reexamCourseIds.size() <= 50 && (data.reexamCourseIds.size() == 0 || data.reexamCourseIds[0] is string))) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -239,7 +242,10 @@ service cloud.firestore {
              (!('practiceTimeLimitMinutes' in data) || (data.practiceTimeLimitMinutes is int && data.practiceTimeLimitMinutes >= 0 && data.practiceTimeLimitMinutes <= 300)) &&
              (!('finalQuestionLimit' in data) || (data.finalQuestionLimit is int && data.finalQuestionLimit >= 0 && data.finalQuestionLimit <= 500)) &&
              (!('finalTimeLimitMinutes' in data) || (data.finalTimeLimitMinutes is int && data.finalTimeLimitMinutes >= 0 && data.finalTimeLimitMinutes <= 300)) &&
-             (!('passingScorePercent' in data) || (data.passingScorePercent is int && data.passingScorePercent >= 10 && data.passingScorePercent <= 100));
+             (!('passingScorePercent' in data) || (data.passingScorePercent is int && data.passingScorePercent >= 10 && data.passingScorePercent <= 100)) &&
+             (!('practiceTestCourseIds' in data) || (data.practiceTestCourseIds is list && data.practiceTestCourseIds.size() <= 50 && (data.practiceTestCourseIds.size() == 0 || data.practiceTestCourseIds[0] is string))) &&
+             (!('finalTestCourseIds' in data) || (data.finalTestCourseIds is list && data.finalTestCourseIds.size() <= 50 && (data.finalTestCourseIds.size() == 0 || data.finalTestCourseIds[0] is string))) &&
+             (!('reexamCourseIds' in data) || (data.reexamCourseIds is list && data.reexamCourseIds.size() <= 50 && (data.reexamCourseIds.size() == 0 || data.reexamCourseIds[0] is string)));
     }
 
     function isStudentProfileUpdate(existing, incoming) {
@@ -389,7 +395,7 @@ service cloud.firestore {
 
       allow create: if isValidId(studentId) &&
                        incoming().keys().hasAll(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fullName', 'email', 'phone', 'batchName', 'enrollmentNumber', 'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted', 'practiceTestEnabled', 'finalTestEnabled', 'practiceQuestionLimit', 'practiceTimeLimitMinutes', 'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent', 'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed', 'reexamEnabled', 'reexamAttemptsUsed', 'practiceTestCourseIds', 'finalTestCourseIds', 'reexamCourseIds', 'createdAt', 'updatedAt']) &&
                        isValidStudent(incoming()) &&
                        (
                          isSuperAdmin() ||
@@ -409,32 +415,43 @@ service cloud.firestore {
                        );
 
       allow update: if isValidId(studentId) &&
+                       isSuperAdmin() &&
                        incoming().createdAt == existing().createdAt &&
-                       (
-                         (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'fullName', 'email', 'phone', 'batchName', 'enrollmentNumber',
-                           'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted',
-                           'practiceTestEnabled', 'finalTestEnabled',
-                           'practiceQuestionLimit', 'practiceTimeLimitMinutes',
-                           'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
-                           'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
-                           'reexamEnabled', 'reexamAttemptsUsed', 'updatedAt'
-                         ]) && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
-                         (isStaff() &&
-                          (incoming().active == existing().active || incoming().active == false) &&
-                          isValidExamSettings(incoming()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'active', 'practiceTestEnabled', 'finalTestEnabled',
-                            'practiceQuestionLimit', 'practiceTimeLimitMinutes',
-                            'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
-                            'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
-                            'reexamEnabled', 'reexamAttemptsUsed', 'updatedAt'
-                          ]) && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
-                         (hasVerifiedEmail() &&
-                          existing().email.lower() == userEmailLower() &&
-                          (isStudentProfileUpdate(existing(), incoming()) ||
-                           isStudentTestAttemptUpdate(existing(), incoming())))
-                       );
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'email', 'phone', 'batchName', 'enrollmentNumber',
+                         'assignedCourseIds', 'licenseExpiryMillis', 'active', 'profileCompleted',
+                         'practiceTestEnabled', 'finalTestEnabled',
+                         'practiceQuestionLimit', 'practiceTimeLimitMinutes',
+                         'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
+                         'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
+                         'reexamEnabled', 'reexamAttemptsUsed',
+                         'practiceTestCourseIds', 'finalTestCourseIds', 'reexamCourseIds',
+                         'updatedAt'
+                       ]) &&
+                       isValidStudent(incoming());
+
+      allow update: if isValidId(studentId) &&
+                       isStaff() &&
+                       incoming().createdAt == existing().createdAt &&
+                       (incoming().active == existing().active || incoming().active == false) &&
+                       isValidExamSettings(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'active', 'practiceTestEnabled', 'finalTestEnabled',
+                         'practiceQuestionLimit', 'practiceTimeLimitMinutes',
+                         'finalQuestionLimit', 'finalTimeLimitMinutes', 'passingScorePercent',
+                         'practiceAllowMultiple', 'practiceAttemptsUsed', 'finalAttemptsUsed',
+                         'reexamEnabled', 'reexamAttemptsUsed',
+                         'practiceTestCourseIds', 'finalTestCourseIds', 'reexamCourseIds',
+                         'updatedAt'
+                       ]) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isValidId(studentId) &&
+                       hasVerifiedEmail() &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().email.lower() == userEmailLower() &&
+                       (isStudentProfileUpdate(existing(), incoming()) ||
+                        isStudentTestAttemptUpdate(existing(), incoming()));
 
       allow delete: if isValidId(studentId) && isSuperAdmin();
     }
@@ -537,7 +554,22 @@ service cloud.firestore {
                        incoming().actorUid == request.auth.uid &&
                        incoming().keys().hasAll(['actorUid', 'actorEmail', 'actorName', 'actorRole', 'studentId', 'studentEmail', 'action', 'details', 'createdAt']) &&
                        incoming().keys().hasOnly(['actorUid', 'actorEmail', 'actorName', 'actorRole', 'studentId', 'studentEmail', 'action', 'details', 'createdAt']) &&
-                       isValidActivityLog(incoming());
+                       isValidActivityLog(incoming()) &&
+                       (
+                         isSuperAdmin() ||
+                         (isStaff() &&
+                          incoming().actorRole == 'STAFF' &&
+                          incoming().actorEmail.lower() == userEmailLower()) ||
+                         (hasVerifiedEmail() &&
+                          incoming().actorRole == 'STUDENT' &&
+                          incoming().actorEmail.lower() == userEmailLower() &&
+                          (incoming().studentEmail == '' || incoming().studentEmail.lower() == userEmailLower()) &&
+                          incoming().action in [
+                            'LOGIN', 'OPEN_MATERIAL', 'PROFILE_SETUP',
+                            'START_TEST', 'SUBMIT_TEST', 'AUTO_SUBMIT_TEST',
+                            'LOGIN_STREAK', 'REQUEST_COURSE_CHOICE'
+                          ])
+                       );
 
       allow update, delete: if false;
     }
@@ -644,6 +676,42 @@ service cloud.firestore {
                        isValidAppUpdate(incoming());
 
       allow delete: if isValidId(releaseId) && isSuperAdmin();
+    }
+
+    // 11. Public Non-PII Course Catalog (Super Admin publishes summary without enrolledEmails; Students browse suggestions)
+    function isValidCourseCatalog(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.code is string && data.code.size() >= 2 && data.code.size() <= 30 &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.instructor is string && data.instructor.size() >= 2 && data.instructor.size() <= 80 &&
+             data.description is string && data.description.size() <= 1000 &&
+             data.materialCount is int && data.materialCount >= 0 &&
+             data.practiceQuestionCount is int && data.practiceQuestionCount >= 0 &&
+             data.finalQuestionCount is int && data.finalQuestionCount >= 0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /course_catalog/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isSuperAdmin() &&
+                               isValidId(courseId) &&
+                               incoming().courseId == courseId &&
+                               incoming().keys().hasAll([
+                                 'courseId', 'title', 'code', 'category', 'instructor',
+                                 'description', 'materialCount', 'practiceQuestionCount',
+                                 'finalQuestionCount', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'courseId', 'title', 'code', 'category', 'instructor',
+                                 'description', 'materialCount', 'practiceQuestionCount',
+                                 'finalQuestionCount', 'updatedAt'
+                               ]) &&
+                               isValidCourseCatalog(incoming());
+
+      allow delete: if isValidId(courseId) && isSuperAdmin();
     }
   }
 }

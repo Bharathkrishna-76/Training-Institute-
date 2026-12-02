@@ -5,13 +5,19 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.StudyPreferences
+import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
+import com.example.data.model.CourseCatalogEntry
 import com.example.data.model.CourseMaterial
+import com.example.data.model.CourseRequestRecord
+import com.example.data.model.CourseSuggestion
 import com.example.data.model.ExamAutoValidationReport
 import com.example.data.model.ExamValidationEngine
 import com.example.data.model.MaterialFileType
 import com.example.data.model.RandomizedMcqQuestion
+import com.example.data.model.StudentEngagementEngine
 import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.UiState
@@ -82,9 +88,22 @@ class StudentPortalViewModel(
   private val _isRefreshingEnrollment = MutableStateFlow(false)
   val isRefreshingEnrollment: StateFlow<Boolean> = _isRefreshingEnrollment.asStateFlow()
 
+  // Single shared real-time listener for the student's activity_logs (replaces 3 duplicate listeners)
+  private val myActivityLogsState: StateFlow<List<ActivityLog>> =
+    portalRepository.observeMyActivityLogs(studentEmail)
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
   val studentRecordState: StateFlow<UiState<StudentRecord?>> =
     combine(
-      portalRepository.observeMyStudentRecord(studentEmail)
+      portalRepository.observeMyStudentRecordBase(studentEmail)
         .map<StudentRecord?, UiState<StudentRecord?>> { UiState.Success(it) }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
@@ -95,18 +114,35 @@ class StudentPortalViewModel(
           Log.w(TAG, "Error observing student record", rootError)
           emit(UiState.Error(rootError.message ?: "Failed to load student profile"))
         },
+      myActivityLogsState,
       _serverStudentOverride,
-    ) { liveState, serverOverride ->
+    ) { liveState, activityLogs, serverOverride ->
+      val trustedScopeLog = activityLogs
+        .filter {
+          it.action == StudentRecord.COURSE_SCOPE_LOG_ACTION &&
+            PortalRepository.isTrustedScopeActorRole(it.actorRole)
+        }
+        .maxByOrNull { it.createdAt?.seconds ?: 0L }
       when (liveState) {
         is UiState.Success -> {
-          val resolved = liveState.data ?: serverOverride
+          val resolved = (liveState.data ?: serverOverride)?.let {
+            PortalRepository.mergeTrustedCourseScopeFromLog(it, trustedScopeLog)
+          }
           UiState.Success(resolved)
         }
         is UiState.Error -> {
-          if (serverOverride != null) UiState.Success(serverOverride) else liveState
+          if (serverOverride != null) {
+            UiState.Success(PortalRepository.mergeTrustedCourseScopeFromLog(serverOverride, trustedScopeLog))
+          } else {
+            liveState
+          }
         }
         UiState.Loading -> {
-          if (serverOverride != null) UiState.Success(serverOverride) else UiState.Loading
+          if (serverOverride != null) {
+            UiState.Success(PortalRepository.mergeTrustedCourseScopeFromLog(serverOverride, trustedScopeLog))
+          } else {
+            UiState.Loading
+          }
         }
       }
     }
@@ -132,6 +168,39 @@ class StudentPortalViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = UiState.Loading,
+      )
+
+  val courseCatalogState: StateFlow<List<CourseCatalogEntry>> =
+    portalRepository.observeCourseCatalogForStudents()
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
+  val serverLoginDatesState: StateFlow<Set<String>> =
+    myActivityLogsState
+      .map { logs -> StudentEngagementEngine.extractDateKeysFromLogs(logs) }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptySet(),
+      )
+
+  val serverCourseRequestsState: StateFlow<List<CourseRequestRecord>> =
+    myActivityLogsState
+      .map { logs ->
+        logs.mapNotNull { StudentEngagementEngine.decodeCourseRequestLog(it) }
+          .sortedByDescending { it.createdAtMillis }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
       )
 
   private val _manualAppUpdateOverride = MutableStateFlow<AppUpdateRelease?>(null)
@@ -403,6 +472,9 @@ class StudentPortalViewModel(
   // --- ONLINE MCQ TEST SESSION (RANDOMIZED PER USER & ATTEMPT; NO RESULTS SHOWN TO STUDENT) ---
 
   fun startExam(student: StudentRecord, course: Course, testMode: TestMode) {
+    if (_examSessionState.value is ExamSessionState.Loading || _examSessionState.value is ExamSessionState.InProgress) {
+      return
+    }
     val startError = ExamValidationEngine.validateExamStart(student, course, testMode)
     if (startError != null) {
       _examSessionState.value = ExamSessionState.Error(startError)
@@ -422,7 +494,8 @@ class StudentPortalViewModel(
             val randomized = ExamValidationEngine.buildRandomizedExam(
               rawQuestions = rawQuestions,
               maxQty = maxQty,
-              seed = System.nanoTime() xor student.id.hashCode().toLong(),
+              seed = null,
+              studentEntropyKey = "${student.id}|${course.id}|${testMode.name}|${student.practiceAttemptsUsed}|${student.finalAttemptsUsed}|${student.reexamAttemptsUsed}",
             )
             val timeLimitMinutes = student.timeLimitMinutesFor(testMode)
             portalRepository.logActivity(
@@ -457,6 +530,11 @@ class StudentPortalViewModel(
   fun selectAnswer(questionIndex: Int, optionIndex: Int) {
     val current = _examSessionState.value as? ExamSessionState.InProgress ?: return
     if (current.isSubmitting) return
+    // In Practice Test mode, the correct answer is revealed immediately upon selection,
+    // so lock the first chosen answer for that question to preserve honest practice scoring.
+    if (current.testMode == TestMode.PRACTICE && current.selectedAnswers.containsKey(questionIndex)) {
+      return
+    }
     val updatedAnswers = current.selectedAnswers.toMutableMap().apply {
       put(questionIndex, optionIndex)
     }
@@ -517,6 +595,57 @@ class StudentPortalViewModel(
     _examSessionState.value = ExamSessionState.Idle
   }
 
+  fun syncDailyLoginStreak(context: Context, studentId: String) {
+    val userKey = studentEmail.ifBlank { studentId }
+    val todayKey = StudentEngagementEngine.todayDateKey()
+    StudyPreferences.recordLoginDate(context, userKey, todayKey)
+    if (StudyPreferences.wasStreakSyncedToday(context, userKey, todayKey)) return
+    StudyPreferences.markStreakSyncedToday(context, userKey, todayKey)
+    viewModelScope.launch {
+      portalRepository.recordDailyLoginStreak(
+        studentId = studentId,
+        studentEmail = studentEmail,
+        actorName = studentDisplayName,
+        dateKey = todayKey,
+      )
+    }
+  }
+
+  private val inFlightCourseRequests = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+  fun requestCourseChoice(
+    context: Context,
+    studentId: String,
+    suggestion: CourseSuggestion,
+    note: String = "",
+    onResult: (Boolean, String) -> Unit,
+  ) {
+    if (!inFlightCourseRequests.add(suggestion.courseId)) return
+    val userKey = studentEmail.ifBlank { studentId }
+    viewModelScope.launch {
+      try {
+        val result = portalRepository.requestSuggestedCourse(
+          studentId = studentId,
+          studentEmail = studentEmail,
+          actorName = studentDisplayName,
+          suggestion = suggestion,
+          note = note,
+        )
+        result.fold(
+          onSuccess = {
+            StudyPreferences.recordRequestedCourseId(context, userKey, suggestion.courseId)
+            onResult(true, "Requested ${suggestion.title}. Admin will review & assign it.")
+          },
+          onFailure = { err ->
+            onResult(false, err.localizedMessage ?: "Unable to submit course request right now.")
+          },
+        )
+      } finally {
+        inFlightCourseRequests.remove(suggestion.courseId)
+      }
+    }
+  }
+
   private fun buildDrivePreviewUrl(material: CourseMaterial): String? {
     if (material.driveFileId.isNotBlank()) {
       return "https://drive.google.com/file/d/${material.driveFileId}/preview"
@@ -533,6 +662,6 @@ class StudentPortalViewModel(
   private companion object {
     const val TAG = "StudentPortalVM"
     const val STOP_TIMEOUT_MILLIS = 5000L
-    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 90_000L
+    const val SILENT_UPDATE_CHECK_COOLDOWN_MILLIS = 15 * 60_000L
   }
 }

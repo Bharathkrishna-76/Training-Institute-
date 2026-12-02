@@ -1074,5 +1074,169 @@ test("Super Admin adds a new Student with deterministic ID and course enrollment
   );
 });
 
+test("Security Audit: Student cannot spoof privileged activity_logs or another student, while valid student/staff logs succeed", async () => {
+  const past = new Date(Date.now() - 5000);
+  const futureExpiry = Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staff").doc(STAFF_DOC_ID).set({
+      fullName: "Prof. Arjun Kapoor",
+      email: STAFF_EMAIL,
+      department: "CS",
+      designation: "Lecturer",
+      active: true,
+      createdBy: SUPER_ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("students").doc("stu_alice").set({
+      fullName: "Alice Sharma",
+      email: ALICE_EMAIL,
+      phone: "1234567890",
+      batchName: "Batch A",
+      enrollmentNumber: "CI-001",
+      assignedCourseIds: ["course_1"],
+      licenseExpiryMillis: futureExpiry,
+      active: true,
+      profileCompleted: true,
+      practiceTestEnabled: false,
+      finalTestEnabled: false,
+      practiceQuestionLimit: 0,
+      practiceTimeLimitMinutes: 0,
+      finalQuestionLimit: 0,
+      finalTimeLimitMinutes: 0,
+      passingScorePercent: 60,
+      practiceAllowMultiple: false,
+      practiceAttemptsUsed: 0,
+      finalAttemptsUsed: 0,
+      reexamEnabled: false,
+      reexamAttemptsUsed: 0,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  const staff = staffDb();
+  const admin = superAdminDb();
+  const now = new Date(Date.now() - 1000);
+
+  // BLOCKED: Student cannot spoof SET_TEST_COURSE_SCOPE to alter their own test course scope
+  await assertFails(
+    alice.collection("activity_logs").doc("spoof_scope_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      actorName: "Alice Sharma",
+      actorRole: "STUDENT",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "SET_TEST_COURSE_SCOPE",
+      details: "P=course_1;F=course_1;R=course_1",
+      createdAt: now,
+    })
+  );
+
+  // BLOCKED: Student cannot spoof actorRole as SUPER_ADMIN or STAFF
+  await assertFails(
+    alice.collection("activity_logs").doc("spoof_role_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      actorName: "Alice Sharma",
+      actorRole: "SUPER_ADMIN",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "SET_TEST_COURSE_SCOPE",
+      details: "P=course_1;F=course_1;R=course_1",
+      createdAt: now,
+    })
+  );
+
+  // BLOCKED: Student cannot write a log attributed to another student's email
+  await assertFails(
+    alice.collection("activity_logs").doc("spoof_other_student").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      actorName: "Alice Sharma",
+      actorRole: "STUDENT",
+      studentId: "stu_bob",
+      studentEmail: BOB_EMAIL,
+      action: "LOGIN_STREAK",
+      details: "2026-12-01",
+      createdAt: now,
+    })
+  );
+
+  // ALLOWED: Student writes legitimate student-scoped logs
+  await assertSucceeds(
+    alice.collection("activity_logs").doc("valid_streak_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      actorName: "Alice Sharma",
+      actorRole: "STUDENT",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "LOGIN_STREAK",
+      details: "2026-12-01",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    alice.collection("activity_logs").doc("valid_course_req_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: ALICE_EMAIL,
+      actorName: "Alice Sharma",
+      actorRole: "STUDENT",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "REQUEST_COURSE_CHOICE",
+      details: "COURSE_REQUEST|course_2|PY-101|Python|Interested",
+      createdAt: now,
+    })
+  );
+
+  // ALLOWED: Staff writes SET_TEST_COURSE_SCOPE with STAFF role, BLOCKED if spoofing SUPER_ADMIN role
+  await assertSucceeds(
+    staff.collection("activity_logs").doc("staff_scope_ok").set({
+      actorUid: STAFF_UID,
+      actorEmail: STAFF_EMAIL,
+      actorName: "Prof. Arjun Kapoor",
+      actorRole: "STAFF",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "SET_TEST_COURSE_SCOPE",
+      details: "P=course_1;F=course_1;R=NONE",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    staff.collection("activity_logs").doc("staff_spoof_admin").set({
+      actorUid: STAFF_UID,
+      actorEmail: STAFF_EMAIL,
+      actorName: "Prof. Arjun Kapoor",
+      actorRole: "SUPER_ADMIN",
+      studentId: "stu_alice",
+      studentEmail: ALICE_EMAIL,
+      action: "SET_TEST_COURSE_SCOPE",
+      details: "P=course_1;F=course_1;R=NONE",
+      createdAt: now,
+    })
+  );
+
+  // BLOCKED: Super Admin student update with corrupted schema (negative licenseExpiryMillis or 1-char name)
+  await assertFails(
+    admin.collection("students").doc("stu_alice").update({
+      fullName: "A",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    admin.collection("students").doc("stu_alice").update({
+      licenseExpiryMillis: -500,
+      updatedAt: now,
+    })
+  );
+});
+
 
 
