@@ -219,6 +219,7 @@ object StudentEngagementEngine {
     requestedCoursesCount: Int,
     studentRecord: StudentRecord?,
     todayKey: String = todayDateKey(),
+    hasSuggestedCourses: Boolean = true,
   ): StudentStreakSummary {
     val validKeys = loginDateKeys.filter { dateKeyRegex.matches(it) && it <= todayKey }.toSet()
     val loggedInToday = todayKey in validKeys
@@ -393,7 +394,7 @@ object StudentEngagementEngine {
           )
         )
       }
-      if (enrolledCoursesCount <= 1 && requestedCoursesCount == 0) {
+      if (hasSuggestedCourses && enrolledCoursesCount <= 1 && requestedCoursesCount == 0) {
         add(
           ImprovementTip(
             id = "tip_courses",
@@ -470,83 +471,11 @@ object StudentEngagementEngine {
           score = score,
         )
       }
+      .distinctBy { it.courseId }
       .sortedByDescending { it.score }
 
-    if (catalogSuggestions.size >= 3) {
-      return catalogSuggestions.take(8)
-    }
-
-    val enrolledTitlesLower = enrolledCourses.map { it.title.trim().lowercase() }.toSet()
-    val catalogTitlesLower = catalogSuggestions.map { it.title.trim().lowercase() }.toSet()
-    val curatedTracks = curatedRecommendedTracks().filter { track ->
-      val tLower = track.title.trim().lowercase()
-      track.courseId !in enrolledIds &&
-        tLower !in enrolledTitlesLower &&
-        tLower !in catalogTitlesLower
-    }.map { track ->
-      track.copy(
-        alreadyRequested = track.courseId in requestedCourseIds ||
-          track.title.trim().lowercase() in requestedCourseTitles
-      )
-    }
-
-    return (catalogSuggestions + curatedTracks).take(6)
+    return catalogSuggestions.take(12)
   }
-
-  private fun curatedRecommendedTracks(): List<CourseSuggestion> = listOf(
-    CourseSuggestion(
-      courseId = "track_kotlin_compose",
-      title = "Android & Jetpack Compose Mastery",
-      code = "MOB-201",
-      category = "Mobile Development",
-      instructor = "Portal Curriculum",
-      description = "Build modern responsive Material 3 Android apps with state management and Coroutines.",
-      reasonTag = "High Demand Skill",
-      materialCount = 0L,
-      questionCount = 0L,
-      isCatalogCourse = false,
-      score = 20,
-    ),
-    CourseSuggestion(
-      courseId = "track_cloud_firebase",
-      title = "Cloud Architecture & Firebase",
-      code = "CLD-204",
-      category = "Cloud & Backend",
-      instructor = "Portal Curriculum",
-      description = "Master zero-trust security rules, real-time Firestore modeling, and cloud deployment.",
-      reasonTag = "Career Booster",
-      materialCount = 0L,
-      questionCount = 0L,
-      isCatalogCourse = false,
-      score = 18,
-    ),
-    CourseSuggestion(
-      courseId = "track_dsa_interview",
-      title = "Data Structures & Problem Solving",
-      code = "DSA-301",
-      category = "Computer Science",
-      instructor = "Portal Curriculum",
-      description = "Sharpen algorithmic thinking with trees, graphs, dynamic programming, and MCQ drills.",
-      reasonTag = "Exam Essential",
-      materialCount = 0L,
-      questionCount = 0L,
-      isCatalogCourse = false,
-      score = 16,
-    ),
-    CourseSuggestion(
-      courseId = "track_sql_analytics",
-      title = "SQL & Data Analytics Foundations",
-      code = "DAT-105",
-      category = "Data & Analytics",
-      instructor = "Portal Curriculum",
-      description = "Write fast relational queries, design schemas, and interpret practical business metrics.",
-      reasonTag = "Popular Elective",
-      materialCount = 0L,
-      questionCount = 0L,
-      isCatalogCourse = false,
-      score = 14,
-    ),
-  )
 
   private fun computeLongestRun(keys: Set<String>): Int {
     if (keys.isEmpty()) return 0

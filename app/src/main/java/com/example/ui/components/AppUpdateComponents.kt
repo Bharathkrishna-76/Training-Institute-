@@ -1126,6 +1126,7 @@ fun AppUpdatePromptDialog(
       }
     },
     text = {
+      SecureDialogWindowFlag()
       val metrics = currentPortalLayoutMetrics()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1599,6 +1600,7 @@ fun LaunchAppUpdateDialog(
       )
     },
     text = {
+      SecureDialogWindowFlag()
       val metrics = currentPortalLayoutMetrics()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),

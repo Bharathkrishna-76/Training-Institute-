@@ -332,13 +332,21 @@ class GoogleDriveRepository {
     client.newCall(req).execute().close()
   }
 
+  internal fun protectedMaterialsDir(context: Context): File =
+    File(context.noBackupFilesDir, "protected_materials").apply { mkdirs() }
+
   suspend fun downloadMaterialToCache(
     context: Context,
     material: CourseMaterial,
     accessToken: String? = null,
   ): Result<File> = withContext(Dispatchers.IO) {
     try {
-      val materialsDir = File(context.cacheDir, "materials").apply { mkdirs() }
+      // Remove any legacy unencrypted cacheDir/materials copy so files stay strictly in private storage
+      runCatching {
+        val legacyDir = File(context.cacheDir, "materials")
+        if (legacyDir.exists()) legacyDir.deleteRecursively()
+      }
+      val materialsDir = protectedMaterialsDir(context)
       val targetFile = resolveSafeMaterialCacheFile(materialsDir, material.id, material.fileName)
         ?: return@withContext Result.failure(SecurityException("Invalid material cache file path."))
 

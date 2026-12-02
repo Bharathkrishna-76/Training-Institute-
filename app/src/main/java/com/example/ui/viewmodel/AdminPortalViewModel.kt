@@ -43,8 +43,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface PendingDriveAction {
   data class UploadMaterial(
@@ -121,15 +124,17 @@ class AdminPortalViewModel(
       )
 
   val pendingCourseRequestsState: StateFlow<List<CourseRequestRecord>> =
-    combine(activityLogsState, studentsState) { logsUi, studentsUi ->
+    combine(activityLogsState, studentsState, coursesState) { logsUi, studentsUi, coursesUi ->
       val logs = (logsUi as? UiState.Success)?.data.orEmpty()
       val students = (studentsUi as? UiState.Success)?.data.orEmpty()
+      val existingCourseIds = (coursesUi as? UiState.Success)?.data?.map { it.id }?.toSet()
       val studentsByEmail = students.associateBy { PortalRepository.normalizeEmail(it.email) }
       logs
         .mapNotNull { StudentEngagementEngine.decodeCourseRequestLog(it) }
         .filter { req ->
+          val courseExists = existingCourseIds == null || req.courseId in existingCourseIds
           val stu = studentsByEmail[PortalRepository.normalizeEmail(req.studentEmail)]
-          stu == null || req.courseId !in stu.assignedCourseIds
+          courseExists && (stu == null || req.courseId !in stu.assignedCourseIds)
         }
         .distinctBy { "${it.studentEmail}_${it.courseId}" }
     }
@@ -284,6 +289,8 @@ class AdminPortalViewModel(
   private val _selectedCourseId = MutableStateFlow<String?>(null)
   val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()
 
+  private val materialsMemoryCache = ConcurrentHashMap<String, List<CourseMaterial>>()
+
   val selectedCourseMaterialsState: StateFlow<UiState<List<CourseMaterial>>> =
     _selectedCourseId
       .flatMapLatest { courseId ->
@@ -291,7 +298,12 @@ class AdminPortalViewModel(
           flowOf<UiState<List<CourseMaterial>>>(UiState.Success(emptyList()))
         } else {
           portalRepository.observeAllMaterialsForCourse(courseId)
+            .onEach { list -> materialsMemoryCache[courseId] = list }
             .map<List<CourseMaterial>, UiState<List<CourseMaterial>>> { UiState.Success(it) }
+            .onStart {
+              val cached = materialsMemoryCache[courseId]
+              if (cached != null) emit(UiState.Success(cached))
+            }
             .catch { error -> emitStreamError(error, "materials") { emit(it) } }
         }
       }
@@ -440,14 +452,7 @@ class AdminPortalViewModel(
   fun openMaterial(context: Context, material: CourseMaterial) {
     viewModelScope.launch {
       _materialOpenState.value = MaterialOpenState.Loading(material.title)
-      portalRepository.logActivity(
-        actorRole = actorRole,
-        actorName = actorName,
-        studentId = "",
-        studentEmail = "",
-        action = "OPEN_MATERIAL",
-        details = "${actorRole.displayLabel} viewed ${material.fileType}: ${material.title}",
-      )
+      // Keep document viewing free of extra Firestore writes/reads
       if (material.parsedType == MaterialFileType.PDF) {
         val cacheResult = driveRepository.downloadMaterialToCache(context, material)
         cacheResult.fold(

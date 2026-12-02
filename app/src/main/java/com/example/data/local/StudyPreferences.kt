@@ -1,14 +1,25 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.data.model.CourseMaterial
 import com.example.data.model.StudentEngagementEngine
+import com.google.firebase.Timestamp
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Local per-user persistence for Student Study Bookmarks, Pomodoro Focus Timer stats,
- * Login Strike history, and Suggested Course requests.
+ * Login Strike history, Suggested Course requests, and offline Course Material metadata cache.
  */
 object StudyPreferences {
   private const val PREFS_NAME = "portal_study_tools_prefs"
+  private const val MATERIALS_CACHE_PREFS = "portal_materials_cache_prefs"
+
+  data class CachedCourseMaterials(
+    val signature: String,
+    val materials: List<CourseMaterial>,
+    val cachedAtMillis: Long,
+  )
 
   private fun keyBookmarks(userKey: String) = "bookmarked_courses_${userKey.lowercase().trim()}"
   private fun keyFocusSessions(userKey: String) = "focus_sessions_${userKey.lowercase().trim()}"
@@ -17,6 +28,8 @@ object StudyPreferences {
   private fun keyBestStreak(userKey: String) = "best_streak_${userKey.lowercase().trim()}"
   private fun keyLastLoggedDay(userKey: String) = "last_logged_streak_day_${userKey.lowercase().trim()}"
   private fun keyRequestedCourses(userKey: String) = "requested_courses_${userKey.lowercase().trim()}"
+  private fun keyMaterialsCache(userKey: String, courseId: String) =
+    "course_materials_${userKey.lowercase().trim()}_${courseId.trim()}"
 
   fun loadBookmarkedCourses(context: Context, userKey: String): Set<String> {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -119,6 +132,93 @@ object StudyPreferences {
       .putStringSet(keyRequestedCourses(userKey), updated)
       .apply()
     return updated
+  }
+
+  fun saveCachedCourseMaterials(
+    context: Context,
+    userKey: String,
+    courseId: String,
+    signature: String,
+    materials: List<CourseMaterial>,
+  ) {
+    if (courseId.isBlank()) return
+    val itemsArray = JSONArray()
+    materials.forEach { mat ->
+      itemsArray.put(
+        JSONObject().apply {
+          put("id", mat.id)
+          put("courseId", mat.courseId)
+          put("title", mat.title)
+          put("fileName", mat.fileName)
+          put("fileType", mat.fileType)
+          put("mimeType", mat.mimeType)
+          put("fileSizeBytes", mat.fileSizeBytes)
+          put("driveFileId", mat.driveFileId)
+          put("downloadUrl", mat.downloadUrl)
+          put("mainFolderName", mat.mainFolderName)
+          put("subFolderName", mat.subFolderName)
+          put("uploadedBy", mat.uploadedBy)
+          put("createdAtSec", mat.createdAt?.seconds ?: 0L)
+        }
+      )
+    }
+    val payload = JSONObject().apply {
+      put("signature", signature)
+      put("cachedAtMillis", System.currentTimeMillis())
+      put("items", itemsArray)
+    }.toString()
+
+    context.getSharedPreferences(MATERIALS_CACHE_PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putString(keyMaterialsCache(userKey, courseId), payload)
+      .apply()
+  }
+
+  fun loadCachedCourseMaterials(
+    context: Context,
+    userKey: String,
+    courseId: String,
+  ): CachedCourseMaterials? {
+    if (courseId.isBlank()) return null
+    val raw = context.getSharedPreferences(MATERIALS_CACHE_PREFS, Context.MODE_PRIVATE)
+      .getString(keyMaterialsCache(userKey, courseId), null)
+      ?.takeIf { it.isNotBlank() }
+      ?: return null
+
+    return runCatching {
+      val root = JSONObject(raw)
+      val signature = root.optString("signature", "")
+      val cachedAtMillis = root.optLong("cachedAtMillis", 0L)
+      val arr = root.optJSONArray("items") ?: JSONArray()
+      val items = buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val createdSec = obj.optLong("createdAtSec", 0L)
+          add(
+            CourseMaterial(
+              id = obj.optString("id", ""),
+              courseId = obj.optString("courseId", courseId),
+              title = obj.optString("title", ""),
+              fileName = obj.optString("fileName", ""),
+              fileType = obj.optString("fileType", "PDF"),
+              mimeType = obj.optString("mimeType", "application/pdf"),
+              fileSizeBytes = obj.optLong("fileSizeBytes", 0L),
+              driveFileId = obj.optString("driveFileId", ""),
+              downloadUrl = obj.optString("downloadUrl", ""),
+              mainFolderName = obj.optString("mainFolderName", ""),
+              subFolderName = obj.optString("subFolderName", ""),
+              uploadedBy = obj.optString("uploadedBy", ""),
+              createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            )
+          )
+        }
+      }
+      CachedCourseMaterials(
+        signature = signature,
+        materials = items,
+        cachedAtMillis = cachedAtMillis,
+      )
+    }.getOrNull()
   }
 }
 

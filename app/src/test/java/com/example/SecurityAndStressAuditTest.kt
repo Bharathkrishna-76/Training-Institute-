@@ -14,9 +14,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.StudyPreferences
 import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
+import com.example.data.model.CourseMaterial
 import com.example.data.model.EmailValidationResult
 import com.example.data.model.EmailValidator
 import com.example.data.model.ExamValidationEngine
@@ -34,6 +36,8 @@ import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.PortalAppUpdateCheckSection
 import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFormatters
+import com.example.ui.components.isAllowedInAppPreviewNavigationUrl
+import com.example.ui.components.normalizeInAppPreviewUrl
 import com.example.ui.screens.StudentCoursesTab
 import com.example.ui.screens.StudentTestsTab
 import com.example.ui.theme.LearningPortalTheme
@@ -548,5 +552,87 @@ class SecurityAndStressAuditTest {
       composeTestRule.waitForIdle()
       assertFalse(showDialog)
     }
+  }
+
+  @Test
+  fun `in-app document preview blocks download share and external links while allowing view-only preview`() {
+    assertTrue(
+      isAllowedInAppPreviewNavigationUrl("https://drive.google.com/file/d/abc123XYZ/preview")
+    )
+    assertTrue(
+      isAllowedInAppPreviewNavigationUrl("https://docs.google.com/presentation/d/abc123XYZ/preview")
+    )
+    assertFalse(
+      isAllowedInAppPreviewNavigationUrl("https://drive.google.com/file/d/abc123XYZ/view")
+    )
+    assertFalse(
+      isAllowedInAppPreviewNavigationUrl("https://drive.google.com/uc?export=download&id=abc123XYZ")
+    )
+    assertFalse(
+      isAllowedInAppPreviewNavigationUrl("https://drive.google.com/file/d/abc123XYZ/preview?usp=sharing")
+    )
+    assertFalse(
+      isAllowedInAppPreviewNavigationUrl("https://evil.example.com/file/d/abc123XYZ/preview")
+    )
+    assertFalse(
+      isAllowedInAppPreviewNavigationUrl("http://drive.google.com/file/d/abc123XYZ/preview")
+    )
+
+    assertEquals(
+      "https://drive.google.com/file/d/abc123XYZ/preview",
+      normalizeInAppPreviewUrl("https://drive.google.com/file/d/abc123XYZ/view?usp=sharing"),
+    )
+    assertEquals(
+      "https://drive.google.com/file/d/abc123XYZ/preview",
+      normalizeInAppPreviewUrl("https://drive.google.com/uc?export=download&id=abc123XYZ"),
+    )
+  }
+
+  @Test
+  fun `protected materials directory stays outside shared cacheDir`() {
+    val driveRepo = GoogleDriveRepository()
+    val protectedDir = driveRepo.protectedMaterialsDir(context)
+    assertEquals("protected_materials", protectedDir.name)
+    assertTrue(protectedDir.canonicalPath.startsWith(context.noBackupFilesDir.canonicalPath))
+    assertFalse(protectedDir.canonicalPath.startsWith(File(context.cacheDir, "materials").canonicalPath))
+  }
+
+  @Test
+  fun `study preferences caches course materials locally with signature to avoid redundant reads`() {
+    val mats = listOf(
+      CourseMaterial(
+        id = "mat_1",
+        courseId = "course_kt",
+        title = "Module 1 Protected Notes",
+        fileName = "module1.pdf",
+        fileType = "PDF",
+        mimeType = "application/pdf",
+        fileSizeBytes = 2048L,
+        driveFileId = "drive_file_1",
+        mainFolderName = "KT101",
+        subFolderName = "Unit 1",
+        uploadedBy = "Prof. Rao",
+        createdAt = Timestamp(1700000000L, 0),
+      )
+    )
+    StudyPreferences.saveCachedCourseMaterials(
+      context = context,
+      userKey = "student.cache@institute.edu",
+      courseId = "course_kt",
+      signature = "1_1700000000",
+      materials = mats,
+    )
+
+    val loaded = StudyPreferences.loadCachedCourseMaterials(
+      context = context,
+      userKey = "student.cache@institute.edu",
+      courseId = "course_kt",
+    )
+    assertNotNull(loaded)
+    assertEquals("1_1700000000", loaded!!.signature)
+    assertEquals(1, loaded.materials.size)
+    assertEquals("mat_1", loaded.materials.first().id)
+    assertEquals("Module 1 Protected Notes", loaded.materials.first().title)
+    assertEquals("Unit 1", loaded.materials.first().subFolderName)
   }
 }

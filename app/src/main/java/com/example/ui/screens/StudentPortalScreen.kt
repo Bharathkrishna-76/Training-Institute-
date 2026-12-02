@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
@@ -881,6 +882,7 @@ fun StudentPortalScreen(
                     materialsState = materialsState,
                     isLicenseBlocked = isLicenseBlocked,
                     onOpenMaterial = { mat -> viewModel.openMaterial(context, mat, activeStudentId) },
+                    onRefreshMaterials = { viewModel.refreshSelectedCourseMaterials() },
                   )
                 } else {
                   when (selectedTab) {
@@ -1362,7 +1364,10 @@ internal fun OnlineMcqExamDialog(
     AlertDialog(
       onDismissRequest = { showExitConfirm = false },
       title = { Text("Leave Exam?") },
-      text = { Text("Your current answers are not submitted yet. Leave this exam session?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Your current answers are not submitted yet. Leave this exam session?")
+      },
       confirmButton = {
         Button(
           onClick = {
@@ -1381,7 +1386,10 @@ internal fun OnlineMcqExamDialog(
     AlertDialog(
       onDismissRequest = { showUnansweredConfirm = false },
       title = { Text("Submit Incomplete Exam?") },
-      text = { Text("You still have unanswered questions. Submit this exam to Faculty/Admin anyway?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("You still have unanswered questions. Submit this exam to Faculty/Admin anyway?")
+      },
       confirmButton = {
         Button(
           onClick = {
@@ -2036,6 +2044,7 @@ private fun FirstTimeProfileSetupDialog(
       )
     },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody {
         Text(
           text = stringResource(R.string.profile_setup_subtitle),
@@ -2186,6 +2195,14 @@ internal fun StudentCoursesTab(
   val requestedTitles = remember(serverCourseRequests) {
     serverCourseRequests.map { it.courseTitle.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
   }
+  val courseSuggestions = remember(courseCatalog, enrolledList, requestedIds, requestedTitles) {
+    StudentEngagementEngine.buildCourseSuggestions(
+      catalogEntries = courseCatalog,
+      enrolledCourses = enrolledList,
+      requestedCourseIds = requestedIds,
+      requestedCourseTitles = requestedTitles,
+    )
+  }
   val streakSummary = remember(
     mergedLoginDates,
     localBestStreak,
@@ -2194,6 +2211,7 @@ internal fun StudentCoursesTab(
     enrolledList.size,
     requestedIds.size,
     studentData,
+    courseSuggestions.isNotEmpty(),
   ) {
     StudentEngagementEngine.computeStreakSummary(
       loginDateKeys = mergedLoginDates,
@@ -2203,14 +2221,7 @@ internal fun StudentCoursesTab(
       enrolledCoursesCount = enrolledList.size,
       requestedCoursesCount = requestedIds.size,
       studentRecord = studentData,
-    )
-  }
-  val courseSuggestions = remember(courseCatalog, enrolledList, requestedIds, requestedTitles) {
-    StudentEngagementEngine.buildCourseSuggestions(
-      catalogEntries = courseCatalog,
-      enrolledCourses = enrolledList,
-      requestedCourseIds = requestedIds,
-      requestedCourseTitles = requestedTitles,
+      hasSuggestedCourses = courseSuggestions.isNotEmpty(),
     )
   }
 
@@ -2527,6 +2538,7 @@ private fun StudentCourseMaterialsContent(
   materialsState: UiState<List<CourseMaterial>>,
   isLicenseBlocked: Boolean,
   onOpenMaterial: (CourseMaterial) -> Unit,
+  onRefreshMaterials: () -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
   var selectedFolderTab by remember(course.id) { mutableStateOf("ALL") }
@@ -2588,7 +2600,7 @@ private fun StudentCourseMaterialsContent(
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "Protected Full-Screen Mode • Scroll & Zoom Enabled",
+            text = "View-Only Protected Mode • Screenshots, Downloads & Document Sharing Disabled",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2624,11 +2636,30 @@ private fun StudentCourseMaterialsContent(
     }
 
     item {
-      Text(
-        text = "Study Materials (PDF Notes, PPT, DOCX)",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Study Materials (PDF Notes, PPT, DOCX)",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.weight(1f),
+        )
+        IconButton(
+          onClick = onRefreshMaterials,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("refresh_course_materials_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = "Refresh course materials",
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
     }
 
     when (materialsState) {

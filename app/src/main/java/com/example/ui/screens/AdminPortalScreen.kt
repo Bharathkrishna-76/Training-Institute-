@@ -188,6 +188,7 @@ import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFloatingDock
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.ProvidePortalLayoutMetrics
+import com.example.ui.components.SecureDialogWindowFlag
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.bounceClick
 import com.example.ui.components.currentPortalLayoutMetrics
@@ -754,6 +755,7 @@ fun AdminPortalScreen(
       onDismissRequest = { confirmDeactivateStudent = null },
       title = { Text("Deactivate Student?") },
       text = {
+        SecureDialogWindowFlag()
         Text("Deactivating ${target.fullName} immediately blocks access to all study materials and online exams while preserving enrollment history.")
       },
       confirmButton = {
@@ -778,7 +780,10 @@ fun AdminPortalScreen(
     AlertDialog(
       onDismissRequest = { confirmDeleteStudent = null },
       title = { Text("Delete Student?") },
-      text = { Text("Permanently remove ${target.fullName} (${target.email}) from the institute roster?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Permanently remove ${target.fullName} (${target.email}) from the institute roster?")
+      },
       confirmButton = {
         Button(
           onClick = {
@@ -799,7 +804,10 @@ fun AdminPortalScreen(
     AlertDialog(
       onDismissRequest = { confirmDeleteCourse = null },
       title = { Text("Delete Course?") },
-      text = { Text("Delete ${target.code} — ${target.title} and all linked material entries?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Delete ${target.code} — ${target.title} and all linked material entries?")
+      },
       confirmButton = {
         Button(
           onClick = {
@@ -820,7 +828,10 @@ fun AdminPortalScreen(
     AlertDialog(
       onDismissRequest = { confirmDeleteQuestion = null },
       title = { Text("Delete Question?") },
-      text = { Text("Remove this ${target.parsedMode.label} question from ${target.courseCode}?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Remove this ${target.parsedMode.label} question from ${target.courseCode}?")
+      },
       confirmButton = {
         Button(
           onClick = {
@@ -843,6 +854,7 @@ fun AdminPortalScreen(
       contentColor = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.testTag("admin_quick_actions_sheet"),
     ) {
+      SecureDialogWindowFlag()
       Column(
         modifier = Modifier
           .fillMaxWidth()

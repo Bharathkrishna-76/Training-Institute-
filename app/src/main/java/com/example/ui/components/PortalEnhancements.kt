@@ -312,6 +312,7 @@ fun McqStudentPreviewDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
   ) {
+    SecureDialogWindowFlag()
     GlassCard(
       shape = RoundedCornerShape(24.dp),
       elevated = true,
@@ -690,6 +691,7 @@ fun StudyFocusTimerDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
   ) {
+    SecureDialogWindowFlag()
     GlassCard(
       shape = RoundedCornerShape(26.dp),
       elevated = true,

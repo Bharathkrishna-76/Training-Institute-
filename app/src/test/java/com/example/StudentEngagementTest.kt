@@ -142,16 +142,39 @@ class StudentEngagementTest {
   }
 
   @Test
-  fun `buildCourseSuggestions provides curated tracks when catalog has fewer than 3 unenrolled courses`() {
-    val suggestions = StudentEngagementEngine.buildCourseSuggestions(
+  fun `buildCourseSuggestions shows only existing admin catalog courses without fake tracks`() {
+    val emptySuggestions = StudentEngagementEngine.buildCourseSuggestions(
       catalogEntries = emptyList(),
       enrolledCourses = emptyList(),
-      requestedCourseIds = setOf("track_kotlin_compose"),
+      requestedCourseIds = emptySet(),
     )
+    assertTrue(emptySuggestions.isEmpty())
 
-    assertTrue(suggestions.size >= 3)
-    assertTrue(suggestions.first { it.courseId == "track_kotlin_compose" }.alreadyRequested)
-    assertTrue(suggestions.any { !it.isCatalogCourse })
+    val singleCatalog = listOf(
+      CourseCatalogEntry(
+        id = "c_real_1",
+        courseId = "c_real_1",
+        title = "Admin Added Python",
+        code = "PY-101",
+        category = "Programming",
+      ),
+    )
+    val onlyReal = StudentEngagementEngine.buildCourseSuggestions(
+      catalogEntries = singleCatalog,
+      enrolledCourses = emptyList(),
+      requestedCourseIds = setOf("c_real_1"),
+    )
+    assertEquals(1, onlyReal.size)
+    assertEquals("c_real_1", onlyReal.first().courseId)
+    assertTrue(onlyReal.all { it.isCatalogCourse })
+    assertTrue(onlyReal.first().alreadyRequested)
+
+    val allEnrolled = StudentEngagementEngine.buildCourseSuggestions(
+      catalogEntries = singleCatalog,
+      enrolledCourses = listOf(Course(id = "c_real_1", code = "PY-101", title = "Admin Added Python")),
+      requestedCourseIds = emptySet(),
+    )
+    assertTrue(allEnrolled.isEmpty())
   }
 
   @Test

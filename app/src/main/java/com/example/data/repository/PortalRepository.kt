@@ -315,6 +315,36 @@ class PortalRepository(
     )
   }
 
+  suspend fun fetchCourseMaterialsForStudentOnce(
+    courseId: String,
+    email: String,
+  ): Result<List<CourseMaterial>> {
+    val path = "courses/$courseId/materials"
+    return try {
+      requireUserId()
+      val emailLower = normalizeEmail(email)
+      require(courseId.isNotBlank() && emailLower.isNotBlank()) { "Course ID and email required" }
+      val query = db.collection("courses").document(courseId).collection("materials")
+        .whereArrayContains("enrolledEmails", emailLower)
+      val snap = try {
+        query.get(Source.SERVER).await()
+      } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        query.get(Source.CACHE).await()
+      }
+      val list = snap.toObjects(
+        CourseMaterial::class.java,
+        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+      ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+      Result.success(list)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, path)
+      Result.failure(e)
+    }
+  }
+
   suspend fun fetchStudentExamQuestions(
     courseId: String,
     studentEmail: String,

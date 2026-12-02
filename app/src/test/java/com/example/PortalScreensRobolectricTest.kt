@@ -119,11 +119,14 @@ class PortalScreensRobolectricTest {
   }
 
   @Test
-  fun `main activity launches without FLAG_SECURE black screen`() {
+  fun `main activity enforces FLAG_SECURE across all areas`() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
     val activity = controller.get()
     val flags = activity.window.attributes.flags
-    assertEquals(0, flags and WindowManager.LayoutParams.FLAG_SECURE)
+    assertTrue(
+      "MainActivity must always enforce FLAG_SECURE to prevent screenshots",
+      (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+    )
     assertTrue(activity.applicationContext.packageName.isNotEmpty())
     controller.pause().stop().destroy()
   }

@@ -37,11 +37,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 sealed interface MaterialOpenState {
@@ -82,6 +84,7 @@ class StudentPortalViewModel(
   private val driveRepository: GoogleDriveRepository,
   private val studentEmail: String,
   private val studentDisplayName: String,
+  private val appContext: Context? = null,
 ) : ViewModel() {
 
   private val _serverStudentOverride = MutableStateFlow<StudentRecord?>(null)
@@ -368,23 +371,81 @@ class StudentPortalViewModel(
   private val _selectedCourseId = MutableStateFlow<String?>(null)
   val selectedCourseId: StateFlow<String?> = _selectedCourseId.asStateFlow()
 
+  private val _manualMaterialRefreshTick = MutableStateFlow(0)
+  private val materialsMemoryCache = ConcurrentHashMap<String, Pair<String, List<CourseMaterial>>>()
+
+  private fun courseMaterialSignature(course: Course?): String {
+    if (course == null) return ""
+    return "${course.materialCount}_${course.updatedAt?.seconds ?: 0L}"
+  }
+
   val selectedCourseMaterialsState: StateFlow<UiState<List<CourseMaterial>>> =
-    _selectedCourseId
-      .flatMapLatest { courseId ->
+    combine(
+      _selectedCourseId,
+      enrolledCoursesState,
+      _manualMaterialRefreshTick,
+    ) { courseId, coursesState, refreshTick ->
+      val matchedCourse = (coursesState as? UiState.Success)?.data?.firstOrNull { it.id == courseId }
+      Triple(courseId, courseMaterialSignature(matchedCourse), refreshTick)
+    }
+      .flatMapLatest { (courseId, signature, refreshTick) ->
         if (courseId.isNullOrBlank()) {
           flowOf<UiState<List<CourseMaterial>>>(UiState.Success(emptyList()))
         } else {
-          portalRepository.observeCourseMaterialsForStudent(courseId, studentEmail)
-            .map<List<CourseMaterial>, UiState<List<CourseMaterial>>> { UiState.Success(it) }
-            .catch { error ->
-              val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-              if (firestoreError == null && error is CancellationException) throw error
-              val rootError = firestoreError ?: error
-              Log.w(TAG, "Error observing course materials", rootError)
-              emit(UiState.Error(rootError.message ?: "Failed to load study materials"))
+          flow {
+            val cacheUserKey = studentEmail.ifBlank { "student" }
+            val memCached = materialsMemoryCache[courseId]
+            val diskCached = if (memCached == null && appContext != null) {
+              StudyPreferences.loadCachedCourseMaterials(appContext, cacheUserKey, courseId)
+                ?.let { it.signature to it.materials }
+                ?.also { materialsMemoryCache[courseId] = it }
+            } else {
+              null
             }
+            val cachedEntry = memCached ?: diskCached
+            val hasFreshCache = cachedEntry != null &&
+              (signature.isBlank() || cachedEntry.first == signature) &&
+              refreshTick == 0
+
+            if (cachedEntry != null) {
+              emit(UiState.Success(cachedEntry.second))
+            } else {
+              emit(UiState.Loading)
+            }
+
+            if (hasFreshCache) {
+              return@flow
+            }
+
+            val remoteResult = portalRepository.fetchCourseMaterialsForStudentOnce(courseId, studentEmail)
+            remoteResult.fold(
+              onSuccess = { fetched ->
+                val resolvedSig = signature.ifBlank { "count_${fetched.size}" }
+                materialsMemoryCache[courseId] = resolvedSig to fetched
+                if (appContext != null) {
+                  StudyPreferences.saveCachedCourseMaterials(
+                    context = appContext,
+                    userKey = cacheUserKey,
+                    courseId = courseId,
+                    signature = resolvedSig,
+                    materials = fetched,
+                  )
+                }
+                emit(UiState.Success(fetched))
+              },
+              onFailure = { error ->
+                if (cachedEntry == null) {
+                  val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                  if (firestoreError == null && error is CancellationException) throw error
+                  val rootError = firestoreError ?: error
+                  Log.w(TAG, "Error loading course materials", rootError)
+                  emit(UiState.Error(rootError.message ?: "Failed to load study materials"))
+                }
+              },
+            )
+          }
         }
       }
       .stateIn(
@@ -409,6 +470,10 @@ class StudentPortalViewModel(
     _selectedCourseId.value = courseId
   }
 
+  fun refreshSelectedCourseMaterials() {
+    _manualMaterialRefreshTick.value += 1
+  }
+
   fun completeProfileSetup(studentId: String, fullName: String, phone: String) {
     if (_isSavingProfile.value) return
     _isSavingProfile.value = true
@@ -430,15 +495,7 @@ class StudentPortalViewModel(
   fun openMaterial(context: Context, material: CourseMaterial, studentId: String) {
     viewModelScope.launch {
       _materialOpenState.value = MaterialOpenState.Loading(material.title)
-      portalRepository.logActivity(
-        actorRole = UserRole.STUDENT,
-        actorName = studentDisplayName,
-        studentId = studentId,
-        studentEmail = studentEmail,
-        action = "OPEN_MATERIAL",
-        details = "Viewed ${material.fileType} in protected mode: ${material.title}",
-      )
-
+      // Avoid redundant Firestore writes/reads whenever students read view-only study materials
       if (material.parsedType == MaterialFileType.PDF) {
         val cacheResult = driveRepository.downloadMaterialToCache(context, material)
         cacheResult.fold(

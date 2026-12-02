@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -70,6 +71,10 @@ class MainActivity : ComponentActivity() {
       runCatching { FirebaseApp.initializeApp(this) }
     }
     handleIncomingUpdateIntent(intent)
+    window.setFlags(
+      WindowManager.LayoutParams.FLAG_SECURE,
+      WindowManager.LayoutParams.FLAG_SECURE,
+    )
     enableEdgeToEdge()
     setContent {
       val context = LocalContext.current
@@ -278,6 +283,7 @@ private fun AppContent(
                       driveRepository = GoogleDriveRepository(),
                       studentEmail = resolvedStudentEmail,
                       studentDisplayName = state.profile.displayName,
+                      appContext = appContext,
                     )
                   }
                 }

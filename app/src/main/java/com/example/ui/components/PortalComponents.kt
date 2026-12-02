@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.view.WindowManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -823,15 +824,20 @@ fun isAndroidEmulator(): Boolean {
 @Composable
 fun SecureDialogWindowFlag() {
   val view = LocalView.current
-  val allowSecureFlag = remember { !isAndroidEmulator() }
-  DisposableEffect(view, allowSecureFlag) {
-    if (allowSecureFlag) {
-      val dialogWindow = (view.parent as? DialogWindowProvider)?.window
-      dialogWindow?.setFlags(
-        WindowManager.LayoutParams.FLAG_SECURE,
-        WindowManager.LayoutParams.FLAG_SECURE,
-      )
+  DisposableEffect(view) {
+    var dialogWindow: android.view.Window? = null
+    var parent: android.view.ViewParent? = view.parent
+    while (parent != null) {
+      if (parent is DialogWindowProvider) {
+        dialogWindow = parent.window
+        break
+      }
+      parent = parent.parent
     }
+    dialogWindow?.setFlags(
+      WindowManager.LayoutParams.FLAG_SECURE,
+      WindowManager.LayoutParams.FLAG_SECURE,
+    )
     onDispose {}
   }
 }
@@ -957,9 +963,9 @@ fun PdfViewerDialog(
                 )
                 Text(
                   text = if (pageCount > 0) {
-                    "$pageCount pages • Scroll vertically & zoom"
+                    "$pageCount pages • View-Only Protected (No Share/Screenshot)"
                   } else {
-                    "${material.fileName} • Protected View"
+                    "${material.fileName} • View-Only Protected (No Share/Screenshot)"
                   },
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1196,6 +1202,44 @@ private fun PdfScrollPageCard(
   }
 }
 
+internal fun normalizeInAppPreviewUrl(rawUrl: String): String? {
+  val trimmed = rawUrl.trim()
+  if (trimmed.isBlank()) return null
+  val parsed = runCatching { android.net.Uri.parse(trimmed) }.getOrNull() ?: return null
+  if (!parsed.scheme.equals("https", ignoreCase = true)) return null
+  val host = parsed.host?.lowercase(Locale.US).orEmpty()
+  if (host != "drive.google.com" && host != "docs.google.com") return null
+  val fileIdMatch = Regex("/d/([a-zA-Z0-9_\\-]+)").find(parsed.path.orEmpty())
+  if (fileIdMatch != null && host == "drive.google.com") {
+    return "https://drive.google.com/file/d/${fileIdMatch.groupValues[1]}/preview"
+  }
+  val queryId = parsed.getQueryParameter("id")?.trim().orEmpty()
+  if (queryId.isNotBlank() && host == "drive.google.com") {
+    return "https://drive.google.com/file/d/$queryId/preview"
+  }
+  return trimmed.replace(Regex("/view(\\?.*)?$"), "/preview")
+}
+
+internal fun isAllowedInAppPreviewNavigationUrl(rawUrl: String): Boolean {
+  val trimmed = rawUrl.trim()
+  if (trimmed.isBlank()) return false
+  val parsed = runCatching { android.net.Uri.parse(trimmed) }.getOrNull() ?: return false
+  if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+  val host = parsed.host?.lowercase(Locale.US).orEmpty()
+  if (host != "drive.google.com" && host != "docs.google.com") return false
+  val pathLower = parsed.path?.lowercase(Locale.US).orEmpty()
+  val queryLower = parsed.query?.lowercase(Locale.US).orEmpty()
+  if (
+    queryLower.contains("export=download") ||
+    queryLower.contains("usp=sharing") ||
+    pathLower.startsWith("/uc") ||
+    pathLower.contains("/view")
+  ) {
+    return false
+  }
+  return true
+}
+
 @Composable
 fun InAppDocumentPreviewDialog(
   material: CourseMaterial,
@@ -1278,7 +1322,7 @@ fun InAppDocumentPreviewDialog(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = "${material.fileType} Full-Screen Protected Preview",
+                  text = "${material.fileType} View-Only Protected (No Share/Download/Screenshot)",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
@@ -1370,13 +1414,7 @@ fun InAppDocumentPreviewDialog(
         }
 
         val safePreviewUrl = remember(previewUrl) {
-          val parsed = runCatching { android.net.Uri.parse(previewUrl.trim()) }.getOrNull()
-          val host = parsed?.host?.lowercase(Locale.US).orEmpty()
-          if (parsed?.scheme.equals("https", ignoreCase = true) && (host == "drive.google.com" || host == "docs.google.com")) {
-            previewUrl.trim()
-          } else {
-            null
-          }
+          normalizeInAppPreviewUrl(previewUrl)?.takeIf { isAllowedInAppPreviewNavigationUrl(it) }
         }
 
         DisposableEffect(Unit) {
@@ -1398,7 +1436,7 @@ fun InAppDocumentPreviewDialog(
           if (safePreviewUrl == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
               Text(
-                text = "Blocked untrusted document preview URL. Only HTTPS Google Drive/Docs links are permitted.",
+                text = "Blocked untrusted or downloadable URL. Only View-Only HTTPS Drive previews are permitted.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -1411,6 +1449,7 @@ fun InAppDocumentPreviewDialog(
                 WebView(ctx).apply {
                   settings.javaScriptEnabled = true
                   settings.javaScriptCanOpenWindowsAutomatically = false
+                  settings.setSupportMultipleWindows(true)
                   settings.allowFileAccess = false
                   settings.allowContentAccess = false
                   @Suppress("DEPRECATION")
@@ -1425,21 +1464,32 @@ fun InAppDocumentPreviewDialog(
                   settings.loadWithOverviewMode = true
                   settings.useWideViewPort = true
                   isLongClickable = false
+                  isHapticFeedbackEnabled = false
                   setOnLongClickListener { true }
                   setDownloadListener { _, _, _, _, _ -> }
+                  webChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(
+                      view: WebView?,
+                      isDialog: Boolean,
+                      isUserGesture: Boolean,
+                      resultMsg: android.os.Message?,
+                    ): Boolean = false
+                  }
                   webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                       view: WebView?,
                       request: WebResourceRequest?,
                     ): Boolean {
-                      val host = request?.url?.host?.lowercase(Locale.US).orEmpty()
-                      val isAllowed = request?.url?.scheme.equals("https", ignoreCase = true) &&
-                        (host == "drive.google.com" || host == "docs.google.com")
-                      return !isAllowed
+                      val candidate = request?.url?.toString().orEmpty()
+                      return !isAllowedInAppPreviewNavigationUrl(candidate)
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                       isLoading = false
+                      view?.evaluateJavascript(
+                        "(function(){try{var s=document.createElement('style');s.innerHTML='*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;}[aria-label*=\"Pop-out\"],[aria-label*=\"Download\"],[aria-label*=\"Share\"],[aria-label*=\"Print\"],[data-tooltip*=\"Pop-out\"],[data-tooltip*=\"Download\"],[data-tooltip*=\"Share\"],[data-tooltip*=\"Print\"],.ndfHFb-c4YZDc-Wrql6b{display:none!important;pointer-events:none!important;}';(document.head||document.documentElement).appendChild(s);document.addEventListener('contextmenu',function(e){e.preventDefault();},true);document.addEventListener('copy',function(e){e.preventDefault();},true);}catch(e){}})();",
+                        null,
+                      )
                     }
                   }
                   webViewRef = this
@@ -1665,6 +1715,7 @@ fun PortalWelcomeDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
   ) {
+    SecureDialogWindowFlag()
     GlassCard(
       shape = RoundedCornerShape(26.dp),
       elevated = true,

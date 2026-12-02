@@ -86,6 +86,7 @@ import com.example.data.repository.GoogleDriveRepository
 import com.example.data.repository.PortalRepository
 import com.example.ui.components.PortalFormatters
 import com.example.ui.components.ResponsiveDialogBody
+import com.example.ui.components.SecureDialogWindowFlag
 import com.example.ui.theme.LocalPortalGlassTokens
 import java.util.Calendar
 
@@ -119,6 +120,7 @@ fun CreateCourseDialog(
     onDismissRequest = onDismiss,
     title = { Text("Create New Course") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -275,6 +277,7 @@ fun StudentEditorDialog(
         TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
       },
     ) {
+      SecureDialogWindowFlag()
       DatePicker(state = pickerState)
     }
   }
@@ -283,6 +286,7 @@ fun StudentEditorDialog(
     onDismissRequest = onDismiss,
     title = { Text(if (existingStudent == null) "Add Student" else "Edit Student") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -549,6 +553,7 @@ fun ExtendLicenseDialog(
         TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
       },
     ) {
+      SecureDialogWindowFlag()
       DatePicker(state = pickerState)
     }
   }
@@ -557,6 +562,7 @@ fun ExtendLicenseDialog(
     onDismissRequest = onDismiss,
     title = { Text("Extend License • ${student.fullName}") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
           text = "Current expiry: ${PortalFormatters.formatDate(student.licenseExpiryMillis)}",
@@ -666,6 +672,7 @@ fun UploadMaterialDialog(
       .widthIn(max = 560.dp),
     title = { Text("Upload Material to Google Drive") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -913,6 +920,7 @@ fun AddStaffDialog(
     onDismissRequest = onDismiss,
     title = { Text("Create Staff Account") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -1130,6 +1138,7 @@ fun AddTestQuestionDialog(
       }
     },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -1349,6 +1358,7 @@ fun SelectFinalExamQuestionsDialog(
     onDismissRequest = onDismiss,
     title = { Text("Select Questions for Final Exam") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -1572,6 +1582,7 @@ fun BulkUploadMcqDialog(
       }
     },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -2094,6 +2105,7 @@ fun ConfigureStudentTestsDialog(
     onDismissRequest = onDismiss,
     title = { Text("Configure Online Exams • ${student.fullName}") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -2570,6 +2582,7 @@ fun ConductReexaminationDialog(
     onDismissRequest = onDismiss,
     title = { Text("Conduct Reexamination (${selectedStudents.size})") },
     text = {
+      SecureDialogWindowFlag()
       ResponsiveDialogBody(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {

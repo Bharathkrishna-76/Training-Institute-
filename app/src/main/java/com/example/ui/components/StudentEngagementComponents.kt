@@ -687,6 +687,7 @@ fun ChooseCourseRequestDialog(
       usePlatformDefaultWidth = false,
     ),
   ) {
+    SecureDialogWindowFlag()
     GlassCard(
       shape = RoundedCornerShape(24.dp),
       elevated = true,
