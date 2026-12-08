@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -230,6 +231,7 @@ class StudentPortalViewModel(
   val appUpdateState: StateFlow<AppUpdateRelease?> =
     combine(
       portalRepository.observeAppUpdateRelease()
+        .onStart { emit(null) }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -240,16 +242,12 @@ class StudentPortalViewModel(
         },
       _manualAppUpdateOverride,
     ) { live, manual ->
-      when {
-        live != null && manual != null -> when {
-          manual.versionCode > live.versionCode -> manual
-          live.versionCode > manual.versionCode -> live
-          manual.publishedAtMillis >= live.publishedAtMillis -> manual
-          else -> live
-        }
-        live != null -> live
-        else -> manual
-      }
+      AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = live,
+        adminPreReleaseFirestore = null,
+        githubRelease = manual,
+        isSuperAdmin = false,
+      )
     }
       .stateIn(
         scope = viewModelScope,

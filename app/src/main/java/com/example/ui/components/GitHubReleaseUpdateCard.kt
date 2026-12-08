@@ -479,12 +479,21 @@ fun GitHubReleasesIntegrationCard(
                       )
                     }
                     if (isSuperAdmin && item.hasInstallableApk) {
-                      PortalSoftActionButton(
-                        onClick = { onBroadcastGitHubRelease(item) },
-                        accentColor = tokens.primaryAccent,
-                        modifier = Modifier.testTag("github_history_select_${item.tagName}"),
-                      ) {
-                        Text("Use", style = MaterialTheme.typography.labelMedium)
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PortalSoftActionButton(
+                          onClick = { onInstallGitHubRelease(item) },
+                          accentColor = if (item.prerelease) tokens.warningText else tokens.tealAccent,
+                          modifier = Modifier.testTag("github_history_install_${item.tagName}"),
+                        ) {
+                          Text(if (item.prerelease) "Test" else "Install", style = MaterialTheme.typography.labelMedium)
+                        }
+                        PortalSoftActionButton(
+                          onClick = { onBroadcastGitHubRelease(item) },
+                          accentColor = tokens.primaryAccent,
+                          modifier = Modifier.testTag("github_history_select_${item.tagName}"),
+                        ) {
+                          Text("Use", style = MaterialTheme.typography.labelMedium)
+                        }
                       }
                     }
                   }

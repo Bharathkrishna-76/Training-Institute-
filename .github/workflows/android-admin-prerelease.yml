@@ -5,7 +5,7 @@ on:
     inputs:
       admin_only_prerelease:
         description: 'Admin-only Pre-Release (KEEP TICKED = only Super Admin gets update; UNTICK = release to ALL accounts)'
-        required: true
+        required: false
         default: true
         type: boolean
       tag_name:

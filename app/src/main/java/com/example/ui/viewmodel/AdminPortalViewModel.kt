@@ -181,6 +181,7 @@ class AdminPortalViewModel(
   val appUpdateState: StateFlow<AppUpdateRelease?> =
     combine(
       portalRepository.observeAppUpdateRelease()
+        .onStart { emit(null) }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -191,6 +192,7 @@ class AdminPortalViewModel(
         },
       if (isSuperAdmin) {
         portalRepository.observeAdminPreReleaseUpdate()
+          .onStart { emit(null) }
           .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
               .filterIsInstance<FirebaseFirestoreException>()
@@ -219,6 +221,9 @@ class AdminPortalViewModel(
 
   @Volatile
   private var lastSilentUpdateCheckMillis: Long = 0L
+
+  @Volatile
+  private var hasCompletedContextUpdateCheck: Boolean = false
 
   private val lastSyncedCatalogSignatures = mutableMapOf<String, Int>()
 
@@ -266,8 +271,12 @@ class AdminPortalViewModel(
 
   fun refreshAppUpdatesSilently(context: Context? = null, force: Boolean = false) {
     val now = System.currentTimeMillis()
-    if (!force && now - lastSilentUpdateCheckMillis < SILENT_UPDATE_CHECK_COOLDOWN_MILLIS) return
+    val needsInitialContextCheck = context != null && !hasCompletedContextUpdateCheck
+    if (!force && !needsInitialContextCheck && now - lastSilentUpdateCheckMillis < SILENT_UPDATE_CHECK_COOLDOWN_MILLIS) return
     lastSilentUpdateCheckMillis = now
+    if (context != null) {
+      hasCompletedContextUpdateCheck = true
+    }
 
     viewModelScope.launch {
       val firestoreRelease = portalRepository.fetchLatestAppUpdateFromServer().getOrNull()
@@ -276,8 +285,9 @@ class AdminPortalViewModel(
       } else {
         null
       }
-      val repoSlug = _githubRepoSlug.value
-        .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
+      val savedSlug = context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty()
+      val repoSlug = savedSlug
+        .ifBlank { _githubRepoSlug.value }
         .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(adminPreRelease?.downloadUrl.orEmpty()).orEmpty() }
@@ -630,24 +640,26 @@ class AdminPortalViewModel(
         null
       }
 
-      val configuredSlug = _githubRepoSlug.value
-        .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
+      val savedSlug = context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty()
+      val configuredSlug = savedSlug
+        .ifBlank { _githubRepoSlug.value }
         .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(adminPreRelease?.downloadUrl.orEmpty()).orEmpty() }
 
-      val githubReleaseInfo = if (configuredSlug.isNotBlank()) {
-        GitHubReleasesClient.fetchLatestRelease(configuredSlug, includePrereleases = isSuperAdmin).getOrNull()?.also { latest ->
-          _githubRepoSlug.value = configuredSlug
-          _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
-            repoSlug = configuredSlug,
-            latestRelease = latest,
-            recentReleases = listOf(latest),
-            syncedAtMillis = System.currentTimeMillis(),
-          )
-        }
+      val githubResult = if (configuredSlug.isNotBlank()) {
+        GitHubReleasesClient.fetchLatestRelease(configuredSlug, includePrereleases = isSuperAdmin)
       } else {
         null
+      }
+      val githubReleaseInfo = githubResult?.getOrNull()?.also { latest ->
+        _githubRepoSlug.value = configuredSlug
+        _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
+          repoSlug = configuredSlug,
+          latestRelease = latest,
+          recentReleases = listOf(latest),
+          syncedAtMillis = System.currentTimeMillis(),
+        )
       }
 
       val githubAppRelease = githubReleaseInfo
@@ -664,10 +676,13 @@ class AdminPortalViewModel(
         _manualAppUpdateOverride.value = bestRelease
       }
 
+      val githubErrorMsg = githubResult?.exceptionOrNull()?.localizedMessage
+
       when {
-        bestRelease == null && firestoreResult.isFailure -> {
+        bestRelease == null && (firestoreResult.isFailure || githubErrorMsg != null) -> {
           _actionState.value = AdminActionState.Feedback(
-            firestoreResult.exceptionOrNull()?.localizedMessage
+            githubErrorMsg
+              ?: firestoreResult.exceptionOrNull()?.localizedMessage
               ?: "Could not reach server to check for updates.",
             isError = true,
           )
@@ -683,14 +698,17 @@ class AdminPortalViewModel(
           )
         }
         bestRelease.isUpdateAvailable(currentVersionCode) -> {
+          val tagLabel = if (bestRelease.isAdminPreRelease()) "Admin Pre-Release" else "Update"
           _actionState.value = AdminActionState.Feedback(
-            "Update v${bestRelease.versionName} (Build ${bestRelease.versionCode}) is ready to download!"
+            "$tagLabel v${bestRelease.versionName} (Build ${bestRelease.versionCode}) is ready to download!"
           )
           onUpdateFound(bestRelease)
         }
         else -> {
+          val githubNote = if (githubErrorMsg != null) " (GitHub check failed: $githubErrorMsg)" else ""
           _actionState.value = AdminActionState.Feedback(
-            "Up to date: installed v$currentVersionName (Build $currentVersionCode) matches or exceeds v${bestRelease.versionName} (Build ${bestRelease.versionCode})."
+            "Up to date: installed v$currentVersionName (Build $currentVersionCode) matches or exceeds v${bestRelease.versionName} (Build ${bestRelease.versionCode}).$githubNote",
+            isError = githubErrorMsg != null,
           )
         }
       }
