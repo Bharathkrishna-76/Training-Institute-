@@ -13,6 +13,7 @@ import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.CourseRequestRecord
+import com.example.data.model.FreeCourse
 import com.example.data.model.MaterialFileType
 import com.example.data.model.StaffMember
 import com.example.data.model.StudentEngagementEngine
@@ -23,6 +24,7 @@ import com.example.data.model.ParsedMcq
 import com.example.data.model.TestResult
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
+import com.example.data.repository.AppUpdateReleaseResolver
 import com.example.data.repository.DriveAuthResult
 import com.example.data.repository.GitHubReleaseConfigStore
 import com.example.data.repository.GitHubReleaseFetchState
@@ -93,6 +95,16 @@ class AdminPortalViewModel(
     portalRepository.observeAllCourses()
       .map<List<Course>, UiState<List<Course>>> { UiState.Success(it) }
       .catch { error -> emitStreamError(error, "courses") { emit(it) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val freeCoursesState: StateFlow<UiState<List<FreeCourse>>> =
+    portalRepository.observeFreeCourses()
+      .map<List<FreeCourse>, UiState<List<FreeCourse>>> { UiState.Success(it) }
+      .catch { error -> emitStreamError(error, "free courses") { emit(it) } }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -177,18 +189,27 @@ class AdminPortalViewModel(
           Log.w(TAG, "Error observing app update release", firestoreError ?: error)
           emit(null)
         },
+      if (isSuperAdmin) {
+        portalRepository.observeAdminPreReleaseUpdate()
+          .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+              .filterIsInstance<FirebaseFirestoreException>()
+              .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing admin pre-release update", firestoreError ?: error)
+            emit(null)
+          }
+      } else {
+        flowOf(null)
+      },
       _manualAppUpdateOverride,
-    ) { live, manual ->
-      when {
-        live != null && manual != null -> when {
-          manual.versionCode > live.versionCode -> manual
-          live.versionCode > manual.versionCode -> live
-          manual.publishedAtMillis >= live.publishedAtMillis -> manual
-          else -> live
-        }
-        live != null -> live
-        else -> manual
-      }
+    ) { live, adminPreRelease, manual ->
+      AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = live,
+        adminPreReleaseFirestore = adminPreRelease,
+        githubRelease = manual,
+        isSuperAdmin = isSuperAdmin,
+      )
     }
       .stateIn(
         scope = viewModelScope,
@@ -250,13 +271,19 @@ class AdminPortalViewModel(
 
     viewModelScope.launch {
       val firestoreRelease = portalRepository.fetchLatestAppUpdateFromServer().getOrNull()
+      val adminPreRelease = if (isSuperAdmin) {
+        portalRepository.fetchAdminPreReleaseUpdateFromServer().getOrNull()
+      } else {
+        null
+      }
       val repoSlug = _githubRepoSlug.value
         .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
         .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
+        .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(adminPreRelease?.downloadUrl.orEmpty()).orEmpty() }
 
       val githubReleaseInfo = if (repoSlug.isNotBlank()) {
-        GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = false).getOrNull()?.also { latest ->
+        GitHubReleasesClient.fetchLatestRelease(repoSlug, includePrereleases = isSuperAdmin).getOrNull()?.also { latest ->
           _githubRepoSlug.value = repoSlug
           _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
             repoSlug = repoSlug,
@@ -273,13 +300,12 @@ class AdminPortalViewModel(
         ?.takeIf { it.hasInstallableApk }
         ?.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
 
-      val bestRelease = when {
-        firestoreRelease != null && githubAppRelease != null ->
-          if (githubAppRelease.versionCode > firestoreRelease.versionCode) githubAppRelease else firestoreRelease
-        firestoreRelease != null -> firestoreRelease
-        githubAppRelease != null -> githubAppRelease
-        else -> null
-      }
+      val bestRelease = AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = firestoreRelease,
+        adminPreReleaseFirestore = adminPreRelease,
+        githubRelease = githubAppRelease,
+        isSuperAdmin = isSuperAdmin,
+      )
       if (bestRelease != null) {
         _manualAppUpdateOverride.value = bestRelease
       }
@@ -340,7 +366,7 @@ class AdminPortalViewModel(
       _githubRepoSlug.value = inferredRepo
       if (_githubReleaseState.value is GitHubReleaseFetchState.Idle) {
         viewModelScope.launch {
-          GitHubReleasesClient.fetchLatestRelease(inferredRepo, includePrereleases = false).onSuccess { latest ->
+          GitHubReleasesClient.fetchLatestRelease(inferredRepo, includePrereleases = isSuperAdmin).onSuccess { latest ->
             _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
               repoSlug = inferredRepo,
               latestRelease = latest,
@@ -349,9 +375,14 @@ class AdminPortalViewModel(
             )
             if (latest.hasInstallableApk) {
               val candidate = latest.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
-              val current = _manualAppUpdateOverride.value
-              if (current == null || candidate.versionCode > current.versionCode) {
-                _manualAppUpdateOverride.value = candidate
+              val best = AppUpdateReleaseResolver.pickBestRelease(
+                stableFirestore = _manualAppUpdateOverride.value?.takeUnless { it.isAdminPreRelease() },
+                adminPreReleaseFirestore = _manualAppUpdateOverride.value?.takeIf { it.isAdminPreRelease() },
+                githubRelease = candidate,
+                isSuperAdmin = isSuperAdmin,
+              )
+              if (best != null) {
+                _manualAppUpdateOverride.value = best
               }
             }
           }
@@ -372,21 +403,34 @@ class AdminPortalViewModel(
     _githubRepoSlug.value = slug
     viewModelScope.launch {
       _githubReleaseState.value = GitHubReleaseFetchState.Loading
-      val latestRes = GitHubReleasesClient.fetchLatestRelease(slug, includePrereleases = true)
-      val recentRes = GitHubReleasesClient.fetchRecentReleases(slug, limit = 8)
+      val latestRes = GitHubReleasesClient.fetchLatestRelease(slug, includePrereleases = isSuperAdmin)
+      val recentRes = GitHubReleasesClient.fetchRecentReleases(slug, limit = 10)
       latestRes.fold(
         onSuccess = { latest ->
-          val recent = recentRes.getOrElse { listOf(latest) }
-            .ifEmpty { listOf(latest) }
+          val allRecent = recentRes.getOrElse { listOf(latest) }.ifEmpty { listOf(latest) }
+          val visibleRecent = if (isSuperAdmin) allRecent else allRecent.filter { !it.prerelease }
           _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
             repoSlug = slug,
             latestRelease = latest,
-            recentReleases = recent,
+            recentReleases = visibleRecent.ifEmpty { listOf(latest) },
             syncedAtMillis = System.currentTimeMillis(),
           )
+          if (latest.hasInstallableApk) {
+            val candidate = latest.toAppUpdateRelease(currentVersionCode = BuildConfig.VERSION_CODE)
+            val best = AppUpdateReleaseResolver.pickBestRelease(
+              stableFirestore = _manualAppUpdateOverride.value?.takeUnless { it.isAdminPreRelease() },
+              adminPreReleaseFirestore = _manualAppUpdateOverride.value?.takeIf { it.isAdminPreRelease() },
+              githubRelease = candidate,
+              isSuperAdmin = isSuperAdmin,
+            )
+            if (best != null) {
+              _manualAppUpdateOverride.value = best
+            }
+          }
+          val channelTag = if (latest.prerelease) " [Admin Pre-Release]" else ""
           val apkNote = latest.apkAsset?.let { " • APK: ${it.name}" } ?: " • No .apk asset found"
           _actionState.value = AdminActionState.Feedback(
-            "Synced GitHub ${latest.tagName} (Build ${latest.versionCode})$apkNote"
+            "Synced GitHub ${latest.tagName}$channelTag (Build ${latest.versionCode})$apkNote"
           )
         },
         onFailure = { error ->
@@ -580,14 +624,20 @@ class AdminPortalViewModel(
       _actionState.value = AdminActionState.Busy("Checking for app updates...")
       val firestoreResult = portalRepository.fetchLatestAppUpdateFromServer()
       val firestoreRelease = firestoreResult.getOrNull()
+      val adminPreRelease = if (isSuperAdmin) {
+        portalRepository.fetchAdminPreReleaseUpdateFromServer().getOrNull()
+      } else {
+        null
+      }
 
       val configuredSlug = _githubRepoSlug.value
         .ifBlank { context?.let { GitHubReleaseConfigStore.loadRepoSlug(it) }.orEmpty() }
         .ifBlank { GitHubReleaseConfigStore.defaultRepoSlug() }
         .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(firestoreRelease?.downloadUrl.orEmpty()).orEmpty() }
+        .ifBlank { AppUpdateLinkNormalizer.extractGitHubRepoSlug(adminPreRelease?.downloadUrl.orEmpty()).orEmpty() }
 
       val githubReleaseInfo = if (configuredSlug.isNotBlank()) {
-        GitHubReleasesClient.fetchLatestRelease(configuredSlug, includePrereleases = false).getOrNull()?.also { latest ->
+        GitHubReleasesClient.fetchLatestRelease(configuredSlug, includePrereleases = isSuperAdmin).getOrNull()?.also { latest ->
           _githubRepoSlug.value = configuredSlug
           _githubReleaseState.value = GitHubReleaseFetchState.Loaded(
             repoSlug = configuredSlug,
@@ -603,14 +653,12 @@ class AdminPortalViewModel(
       val githubAppRelease = githubReleaseInfo
         ?.takeIf { it.hasInstallableApk }
         ?.toAppUpdateRelease(currentVersionCode = currentVersionCode)
-      val bestRelease = when {
-        firestoreRelease != null && githubAppRelease != null -> {
-          if (githubAppRelease.versionCode > firestoreRelease.versionCode) githubAppRelease else firestoreRelease
-        }
-        firestoreRelease != null -> firestoreRelease
-        githubAppRelease != null -> githubAppRelease
-        else -> null
-      }
+      val bestRelease = AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = firestoreRelease,
+        adminPreReleaseFirestore = adminPreRelease,
+        githubRelease = githubAppRelease,
+        isSuperAdmin = isSuperAdmin,
+      )
 
       if (bestRelease != null) {
         _manualAppUpdateOverride.value = bestRelease
@@ -1319,6 +1367,144 @@ class AdminPortalViewModel(
         )
       },
     )
+  }
+
+  fun createFreeCourse(
+    title: String,
+    provider: String,
+    category: String,
+    description: String,
+    registrationUrl: String,
+    deadlineMillis: Long,
+    blocked: Boolean = false,
+  ) {
+    if (!isSuperAdmin) {
+      _actionState.value = AdminActionState.Feedback("Only Super Admin can add free online courses.", isError = true)
+      return
+    }
+    if (_actionState.value is AdminActionState.Busy) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Publishing free course...")
+      val res = portalRepository.createFreeCourse(
+        title = title,
+        provider = provider,
+        category = category,
+        description = description,
+        registrationUrl = registrationUrl,
+        deadlineMillis = deadlineMillis,
+        blocked = blocked,
+        actorName = actorName,
+      )
+      _actionState.value = res.fold(
+        onSuccess = {
+          AdminActionState.Feedback(
+            if (blocked) "Free course saved (currently blocked)." else "Free course published to Students & Staff!"
+          )
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to add free course", isError = true)
+        },
+      )
+    }
+  }
+
+  fun updateFreeCourse(
+    existing: FreeCourse,
+    title: String,
+    provider: String,
+    category: String,
+    description: String,
+    registrationUrl: String,
+    deadlineMillis: Long,
+    blocked: Boolean,
+  ) {
+    if (!isSuperAdmin) {
+      _actionState.value = AdminActionState.Feedback("Only Super Admin can edit free online courses.", isError = true)
+      return
+    }
+    if (_actionState.value is AdminActionState.Busy) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Updating free course...")
+      val res = portalRepository.updateFreeCourse(
+        existing = existing,
+        title = title,
+        provider = provider,
+        category = category,
+        description = description,
+        registrationUrl = registrationUrl,
+        deadlineMillis = deadlineMillis,
+        blocked = blocked,
+        actorName = actorName,
+      )
+      _actionState.value = res.fold(
+        onSuccess = { AdminActionState.Feedback("Free course updated.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update free course", isError = true)
+        },
+      )
+    }
+  }
+
+  fun toggleFreeCourseBlocked(course: FreeCourse, blocked: Boolean) {
+    if (!isSuperAdmin) {
+      _actionState.value = AdminActionState.Feedback("Only Super Admin can block or unblock free courses.", isError = true)
+      return
+    }
+    if (_actionState.value is AdminActionState.Busy) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy(if (blocked) "Blocking course..." else "Unblocking course...")
+      val res = portalRepository.setFreeCourseBlocked(course, blocked, actorName)
+      _actionState.value = res.fold(
+        onSuccess = {
+          AdminActionState.Feedback(
+            if (blocked) "'${course.title}' blocked for students & staff." else "'${course.title}' is now open!"
+          )
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update block status", isError = true)
+        },
+      )
+    }
+  }
+
+  fun updateFreeCourseDeadline(course: FreeCourse, deadlineMillis: Long) {
+    if (!isSuperAdmin) {
+      _actionState.value = AdminActionState.Feedback("Only Super Admin can change deadlines.", isError = true)
+      return
+    }
+    if (_actionState.value is AdminActionState.Busy) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Saving deadline...")
+      val res = portalRepository.updateFreeCourseDeadline(course, deadlineMillis, actorName)
+      _actionState.value = res.fold(
+        onSuccess = {
+          AdminActionState.Feedback(
+            if (deadlineMillis == 0L) "Deadline removed for '${course.title}'." else "Deadline updated for '${course.title}'."
+          )
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to update deadline", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deleteFreeCourse(course: FreeCourse) {
+    if (!isSuperAdmin) {
+      _actionState.value = AdminActionState.Feedback("Only Super Admin can delete free courses.", isError = true)
+      return
+    }
+    if (_actionState.value is AdminActionState.Busy) return
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Removing free course...")
+      val res = portalRepository.deleteFreeCourse(course, actorName)
+      _actionState.value = res.fold(
+        onSuccess = { AdminActionState.Feedback("Removed '${course.title}'.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to remove free course", isError = true)
+        },
+      )
+    }
   }
 
   private suspend inline fun <T> emitStreamError(

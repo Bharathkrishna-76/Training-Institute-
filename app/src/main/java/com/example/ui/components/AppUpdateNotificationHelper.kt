@@ -168,7 +168,11 @@ object AppUpdateNotificationHelper {
       pendingFlags,
     )
 
-    val titlePrefix = if (release.mandatory) "Required App Update" else "New App Version"
+    val titlePrefix = when {
+      release.isAdminPreRelease() -> "Admin Pre-Release (Test)"
+      release.mandatory -> "Required App Update"
+      else -> "New App Version"
+    }
     val notifTitle = "$titlePrefix: v${release.versionName}"
     val headline = release.releaseTitle.ifBlank { "Institute Learning Portal v${release.versionName} is ready" }
     val expandedBody = buildString {

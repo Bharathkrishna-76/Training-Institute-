@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Quiz
@@ -141,6 +143,7 @@ import com.example.R
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.CourseRequestRecord
+import com.example.data.model.FreeCourse
 import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.TestQuestion
@@ -149,10 +152,15 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.GitHubReleaseInfo
 import com.example.ui.components.AccentRailCard
+import com.example.ui.components.AdminFreeCoursesTab
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.CourseListSkeleton
 import com.example.ui.components.DesignerSymbolButton
+import com.example.ui.components.FreeCourseDeadlineDialog
+import com.example.ui.components.FreeCourseEditorDialog
+import com.example.ui.components.FreeCourseWebRegistrationDialog
+import com.example.ui.components.FreeCoursesQuickEntryCard
 import com.example.ui.components.GradientHeroBannerCard
 import com.example.ui.components.MaterialListSkeleton
 import com.example.ui.components.IconBadgeStyle
@@ -233,6 +241,7 @@ fun AdminPortalScreen(
 
   val studentsState by viewModel.studentsState.collectAsStateWithLifecycle()
   val coursesState by viewModel.coursesState.collectAsStateWithLifecycle()
+  val freeCoursesState by viewModel.freeCoursesState.collectAsStateWithLifecycle()
   val staffState by viewModel.staffState.collectAsStateWithLifecycle()
   val logsState by viewModel.activityLogsState.collectAsStateWithLifecycle()
   val testQuestionsState by viewModel.testQuestionsState.collectAsStateWithLifecycle()
@@ -249,6 +258,11 @@ fun AdminPortalScreen(
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var showCreateCourseDialog by remember { mutableStateOf(false) }
+  var showAddFreeCourseDialog by remember { mutableStateOf(false) }
+  var editingFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
+  var deadlineFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
+  var confirmDeleteFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
+  var webRegistrationFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
   var showUploadMaterialDialog by remember { mutableStateOf(false) }
   var showAddStaffDialog by remember { mutableStateOf(false) }
   var showAddQuestionDialog by remember { mutableStateOf(false) }
@@ -273,6 +287,14 @@ fun AdminPortalScreen(
   var confirmDeleteCourse by remember { mutableStateOf<Course?>(null) }
   var confirmDeleteQuestion by remember { mutableStateOf<TestQuestion?>(null) }
   var showQuickActionsSheet by remember { mutableStateOf(false) }
+
+  val freeCourses = (freeCoursesState as? UiState.Success)?.data.orEmpty()
+  val visibleFreeCoursesForRole = remember(freeCourses, isSuperAdmin) {
+    if (isSuperAdmin) freeCourses else freeCourses.filterNot { it.blocked }
+  }
+  val openFreeCoursesCount = remember(visibleFreeCoursesForRole) {
+    visibleFreeCoursesForRole.count { it.canRegister() }
+  }
 
   val snackbarHostState = remember { SnackbarHostState() }
   val isUpdateAvailable = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
@@ -847,6 +869,86 @@ fun AdminPortalScreen(
     )
   }
 
+  if (isSuperAdmin && (showAddFreeCourseDialog || editingFreeCourse != null)) {
+    val existing = editingFreeCourse
+    FreeCourseEditorDialog(
+      existingCourse = existing,
+      onConfirm = { title, provider, category, description, registrationUrl, deadlineMillis, blocked ->
+        showAddFreeCourseDialog = false
+        editingFreeCourse = null
+        if (existing == null) {
+          viewModel.createFreeCourse(
+            title = title,
+            provider = provider,
+            category = category,
+            description = description,
+            registrationUrl = registrationUrl,
+            deadlineMillis = deadlineMillis,
+            blocked = blocked,
+          )
+        } else {
+          viewModel.updateFreeCourse(
+            existing = existing,
+            title = title,
+            provider = provider,
+            category = category,
+            description = description,
+            registrationUrl = registrationUrl,
+            deadlineMillis = deadlineMillis,
+            blocked = blocked,
+          )
+        }
+      },
+      onDismiss = {
+        showAddFreeCourseDialog = false
+        editingFreeCourse = null
+      },
+    )
+  }
+
+  if (isSuperAdmin && deadlineFreeCourse != null) {
+    val target = deadlineFreeCourse!!
+    FreeCourseDeadlineDialog(
+      course = target,
+      onConfirm = { newDeadline ->
+        deadlineFreeCourse = null
+        viewModel.updateFreeCourseDeadline(target, newDeadline)
+      },
+      onDismiss = { deadlineFreeCourse = null },
+    )
+  }
+
+  if (isSuperAdmin && confirmDeleteFreeCourse != null) {
+    val target = confirmDeleteFreeCourse!!
+    AlertDialog(
+      onDismissRequest = { confirmDeleteFreeCourse = null },
+      title = { Text("Remove Free Course?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Remove '${target.title}' (${target.provider}) from Students and Staff?")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            confirmDeleteFreeCourse = null
+            viewModel.deleteFreeCourse(target)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) { Text("Remove") }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmDeleteFreeCourse = null }) { Text("Cancel") }
+      },
+    )
+  }
+
+  if (webRegistrationFreeCourse != null) {
+    FreeCourseWebRegistrationDialog(
+      course = webRegistrationFreeCourse!!,
+      onDismiss = { webRegistrationFreeCourse = null },
+    )
+  }
+
   if (showQuickActionsSheet) {
     ModalBottomSheet(
       onDismissRequest = { showQuickActionsSheet = false },
@@ -869,6 +971,20 @@ fun AdminPortalScreen(
           modifier = Modifier.padding(bottom = 4.dp),
         )
         if (isSuperAdmin) {
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_free_course",
+              title = "Add Free Course Link",
+              icon = Icons.Filled.Language,
+              accentColor = tokens.tealAccent,
+              testTag = "quick_action_add_free_course",
+              onClick = {
+                showQuickActionsSheet = false
+                selectedTab = 7
+                showAddFreeCourseDialog = true
+              },
+            ),
+          )
           CategorizedOptionTile(
             item = CategorizedOptionItem(
               id = "qa_course",
@@ -905,6 +1021,20 @@ fun AdminPortalScreen(
               onClick = {
                 showQuickActionsSheet = false
                 showAddStaffDialog = true
+              },
+            ),
+          )
+        } else {
+          CategorizedOptionTile(
+            item = CategorizedOptionItem(
+              id = "qa_free_courses_staff",
+              title = "Free Online Courses",
+              icon = Icons.Filled.Language,
+              accentColor = tokens.tealAccent,
+              testTag = "quick_action_free_courses_staff",
+              onClick = {
+                showQuickActionsSheet = false
+                selectedTab = 7
               },
             ),
           )
@@ -1033,6 +1163,15 @@ fun AdminPortalScreen(
           contentDescription = "My Profile & Check Update",
           testTag = "admin_tab_profile",
         ),
+        AdminRoleNavItem(
+          index = 7,
+          label = "Free",
+          railLabel = "Free Courses",
+          selectedIcon = Icons.Filled.Language,
+          unselectedIcon = Icons.Outlined.Language,
+          contentDescription = "Free Online Courses Hub",
+          testTag = "admin_tab_free_courses",
+        ),
       )
     } else {
       listOf(
@@ -1099,6 +1238,15 @@ fun AdminPortalScreen(
           contentDescription = "My Profile & Check Update",
           testTag = "admin_tab_profile",
         ),
+        AdminRoleNavItem(
+          index = 7,
+          label = "Free",
+          railLabel = "Free Courses",
+          selectedIcon = Icons.Filled.Language,
+          unselectedIcon = Icons.Outlined.Language,
+          contentDescription = "Free Online Courses Hub",
+          testTag = "admin_tab_free_courses",
+        ),
       )
     }
   }
@@ -1126,6 +1274,7 @@ fun AdminPortalScreen(
     isSuperAdmin,
     selectedTab,
     courses.size,
+    visibleFreeCoursesForRole.size,
     students.size,
     questionsCount,
     staffCount,
@@ -1171,6 +1320,26 @@ fun AdminPortalScreen(
                 badgeText = "${courses.size}",
                 testTag = "sidebar_item_courses",
                 onClick = { closeAndRun { selectedTab = 1 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
+                id = "sb_free_courses",
+                label = "Free Online Courses",
+                icon = Icons.Filled.Language,
+                selected = selectedTab == 7,
+                badgeText = "${visibleFreeCoursesForRole.size}",
+                testTag = "sidebar_item_free_courses",
+                onClick = { closeAndRun { selectedTab = 7 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
+                id = "sb_add_free_course",
+                label = "Add Free Course Link",
+                icon = Icons.Filled.Add,
+                testTag = "sidebar_item_add_free_course",
+                onClick = { closeAndRun { selectedTab = 7; showAddFreeCourseDialog = true } },
               )
             )
             add(
@@ -1324,6 +1493,17 @@ fun AdminPortalScreen(
             )
             add(
               PortalDrawerEntry(
+                id = "sb_free_courses_staff",
+                label = "Free Online Courses",
+                icon = Icons.Filled.Language,
+                selected = selectedTab == 7,
+                badgeText = "${visibleFreeCoursesForRole.size}",
+                testTag = "sidebar_item_free_courses",
+                onClick = { closeAndRun { selectedTab = 7 } },
+              )
+            )
+            add(
+              PortalDrawerEntry(
                 id = "sb_mcqs",
                 label = "MCQ Exam Bank",
                 icon = Icons.Filled.Quiz,
@@ -1444,6 +1624,7 @@ fun AdminPortalScreen(
                       3 -> "Logs & Sheets"
                       5 -> "Analytics"
                       6 -> "Profile"
+                      7 -> "Free Courses"
                       else -> if (isSuperAdmin) "Super Admin" else "Staff Portal"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -1482,6 +1663,17 @@ fun AdminPortalScreen(
               },
               actions = {
                 if (!isExpanded && selectedCourse == null) {
+                  val isFreeActive = selectedTab == 7
+                  IconButton(
+                    onClick = { selectedTab = 7 },
+                    modifier = Modifier.testTag("admin_topbar_free_courses"),
+                  ) {
+                    Icon(
+                      imageVector = if (isFreeActive) Icons.Filled.Language else Icons.Outlined.Language,
+                      contentDescription = "Free Online Courses Hub",
+                      tint = if (isFreeActive) tokens.tealAccent else MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
                   val isAnalyticsActive = selectedTab == 5
                   IconButton(
                     onClick = { selectedTab = 5 },
@@ -1578,12 +1770,23 @@ fun AdminPortalScreen(
                 Icon(Icons.Filled.Add, contentDescription = "Add MCQ test question")
               }
             }
+            isExpanded && isSuperAdmin && selectedTab == 7 -> {
+              FloatingActionButton(
+                onClick = { showAddFreeCourseDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = tokens.tealAccent,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("add_free_course_fab"),
+              ) {
+                Icon(Icons.Filled.Add, contentDescription = "Add free online course")
+              }
+            }
           }
         },
         bottomBar = {
           if (!isExpanded && selectedCourse == null) {
             val dockNavItems = roleNavItems
-              .filter { it.index != 3 && it.index != 5 && it.index != 6 }
+              .filter { it.index != 3 && it.index != 5 && it.index != 6 && it.index != 7 }
               .map { nav ->
                 PortalCurvedNavItem(
                   index = nav.index,
@@ -1606,6 +1809,12 @@ fun AdminPortalScreen(
                 contentDescription = "Add new student",
                 testTag = "add_student_fab",
                 onClick = { showAddStudentDialog = true },
+              )
+              isSuperAdmin && selectedTab == 7 -> CenterDockAction(
+                icon = Icons.Filled.Add,
+                contentDescription = "Add free online course",
+                testTag = "add_free_course_fab",
+                onClick = { showAddFreeCourseDialog = true },
               )
               selectedTab == 4 && courses.isNotEmpty() -> CenterDockAction(
                 icon = Icons.Filled.Add,
@@ -1800,6 +2009,27 @@ fun AdminPortalScreen(
                       onCourseClick = { viewModel.selectCourse(it.id) },
                       onDeleteCourse = { confirmDeleteCourse = it },
                       onCreateCourseClick = { showCreateCourseDialog = true },
+                      freeCoursesTotalCount = visibleFreeCoursesForRole.size,
+                      freeCoursesOpenCount = openFreeCoursesCount,
+                      onOpenFreeCourses = { selectedTab = 7 },
+                      onQuickAddFreeCourse = if (isSuperAdmin) {
+                        {
+                          selectedTab = 7
+                          showAddFreeCourseDialog = true
+                        }
+                      } else {
+                        null
+                      },
+                    )
+                    7 -> AdminFreeCoursesTab(
+                      isSuperAdmin = isSuperAdmin,
+                      freeCoursesState = freeCoursesState,
+                      onAddFreeCourse = { showAddFreeCourseDialog = true },
+                      onRegisterInApp = { course -> webRegistrationFreeCourse = course },
+                      onToggleBlocked = { course, blocked -> viewModel.toggleFreeCourseBlocked(course, blocked) },
+                      onEditDeadline = { course -> deadlineFreeCourse = course },
+                      onEditCourse = { course -> editingFreeCourse = course },
+                      onDeleteCourse = { course -> confirmDeleteFreeCourse = course },
                     )
                     2 -> AdminStudentsTab(
                       isSuperAdmin = isSuperAdmin,
@@ -1999,6 +2229,10 @@ internal fun AdminCoursesTab(
   onCourseClick: (Course) -> Unit,
   onDeleteCourse: (Course) -> Unit,
   onCreateCourseClick: () -> Unit = {},
+  freeCoursesTotalCount: Int = 0,
+  freeCoursesOpenCount: Int = 0,
+  onOpenFreeCourses: (() -> Unit)? = null,
+  onQuickAddFreeCourse: (() -> Unit)? = null,
 ) {
   val tokens = LocalPortalGlassTokens.current
   var selectedCategory by remember { mutableStateOf("All") }
@@ -2053,6 +2287,17 @@ internal fun AdminCoursesTab(
     contentPadding = metrics.listContentPadding(hasFab = false),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    if (onOpenFreeCourses != null) {
+      item(key = "admin_free_courses_quick_entry") {
+        FreeCoursesQuickEntryCard(
+          isSuperAdmin = isSuperAdmin,
+          totalCount = freeCoursesTotalCount,
+          openCount = freeCoursesOpenCount,
+          onOpenFreeCourses = onOpenFreeCourses,
+          onQuickAdd = onQuickAddFreeCourse,
+        )
+      }
+    }
     if (courses.isNotEmpty()) {
       item {
         OutlinedTextField(

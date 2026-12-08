@@ -1,0 +1,49 @@
+name: 1. Admin Pre-Release (Test Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      admin_only_prerelease:
+        description: 'Admin-only Pre-Release (KEEP TICKED = only Super Admin gets update; UNTICK = release to ALL accounts)'
+        required: true
+        default: true
+        type: boolean
+      tag_name:
+        description: 'Optional tag (e.g. v5.2-admin — leave blank to auto-bump)'
+        required: false
+        default: ''
+        type: string
+      build_type:
+        description: 'Build variant (auto uses release if signing secrets exist, else signed debug APK)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - debug
+          - release
+      release_notes:
+        description: 'Optional in-app release notes (leave blank to auto-generate from git commits)'
+        required: false
+        default: ''
+        type: string
+      minimum_version_code:
+        description: 'Optional minimum_version_code for mandatory updates (only enforced when unticked for ALL accounts)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build & Publish (Admin Pre-Release / All Accounts Toggle)
+    uses: ./.github/workflows/android-release.yml
+    with:
+      admin_only_prerelease: ${{ inputs.admin_only_prerelease }}
+      tag_name: ${{ inputs.tag_name }}
+      build_type: ${{ inputs.build_type }}
+      release_notes: ${{ inputs.release_notes }}
+      minimum_version_code: ${{ inputs.minimum_version_code }}
+    secrets: inherit

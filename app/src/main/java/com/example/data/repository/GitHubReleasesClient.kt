@@ -46,19 +46,61 @@ data class GitHubReleaseInfo(
     currentVersionCode: Int = 0,
     publishedByName: String = "Institute Learning Portal",
   ): AppUpdateRelease {
-    val enforcedByMinimum = minimumVersionCode > 0 && currentVersionCode in 1 until minimumVersionCode
+    val enforcedByMinimum = !prerelease && minimumVersionCode > 0 && currentVersionCode in 1 until minimumVersionCode
+    val releaseDocId = if (prerelease) {
+      "${AppUpdateRelease.GITHUB_PRERELEASE_ID_PREFIX}$id"
+    } else {
+      "github_$id"
+    }
     return AppUpdateRelease(
-      id = "github_$id",
+      id = releaseDocId,
       versionCode = versionCode,
       versionName = versionName,
-      releaseTitle = releaseTitle.ifBlank { "Version $versionName" },
+      releaseTitle = releaseTitle.ifBlank {
+        if (prerelease) "Admin Pre-Release v$versionName" else "Version $versionName"
+      },
       releaseNotes = releaseNotes,
       downloadUrl = apkAsset?.downloadUrl ?: htmlUrl,
-      mandatory = mandatory || enforcedByMinimum,
+      mandatory = if (prerelease) false else (mandatory || enforcedByMinimum),
       active = true,
       publishedByUid = "github_releases",
-      publishedByName = publishedByName,
+      publishedByName = if (prerelease) "GitHub Admin Pre-Release" else publishedByName,
       publishedAtMillis = if (publishedAtMillis > 0L) publishedAtMillis else System.currentTimeMillis(),
+    )
+  }
+}
+
+/**
+ * Pure role-aware release resolver ensuring Staff and Students NEVER receive Admin-only pre-releases,
+ * while Super Admin automatically sees whichever active build (stable or admin pre-release) has the highest versionCode.
+ */
+object AppUpdateReleaseResolver {
+
+  fun pickBestRelease(
+    stableFirestore: AppUpdateRelease?,
+    adminPreReleaseFirestore: AppUpdateRelease?,
+    githubRelease: AppUpdateRelease?,
+    isSuperAdmin: Boolean,
+  ): AppUpdateRelease? {
+    val candidates = buildList {
+      stableFirestore?.let { add(it) }
+      if (isSuperAdmin) {
+        adminPreReleaseFirestore?.let { add(it) }
+      }
+      githubRelease?.let { add(it) }
+    }.filter { candidate ->
+      candidate.active &&
+        candidate.downloadUrl.trim().startsWith("https://", ignoreCase = true) &&
+        (isSuperAdmin || !candidate.isAdminPreRelease())
+    }
+
+    if (candidates.isEmpty()) return null
+
+    return candidates.maxWithOrNull(
+      compareBy<AppUpdateRelease> { it.versionCode }
+        // On identical build number, prefer the stable release over a pre-release
+        .thenBy { if (it.isAdminPreRelease()) 0 else 1 }
+        .thenBy { it.publishedAtMillis }
     )
   }
 }
@@ -321,6 +363,25 @@ object GitHubReleasesClient {
     )
   }
 
+  /**
+   * Pure release selection helper:
+   * - When [includePrereleases] is false (Students & Staff), strictly excludes all pre-releases.
+   * - When [includePrereleases] is true (Super Admin), considers both stable and pre-releases and
+   *   picks the highest [GitHubReleaseInfo.versionCode] with an installable APK.
+   */
+  fun selectBestRelease(
+    releases: List<GitHubReleaseInfo>,
+    includePrereleases: Boolean,
+  ): GitHubReleaseInfo? {
+    val eligible = if (includePrereleases) releases else releases.filter { !it.prerelease }
+    if (eligible.isEmpty()) return null
+    val comparator = compareBy<GitHubReleaseInfo> { it.versionCode }
+      .thenBy { if (it.prerelease) 0 else 1 }
+      .thenBy { it.publishedAtMillis }
+    val installable = eligible.filter { it.hasInstallableApk }
+    return installable.maxWithOrNull(comparator) ?: eligible.maxWithOrNull(comparator)
+  }
+
   suspend fun fetchLatestRelease(
     repoInput: String,
     includePrereleases: Boolean = false,
@@ -331,6 +392,18 @@ object GitHubReleasesClient {
       )
 
     try {
+      // For Super Admin (includePrereleases = true), inspect /releases FIRST because GitHub's
+      // /releases/latest endpoint excludes pre-releases and would otherwise hide a newer admin pre-release.
+      if (includePrereleases) {
+        val listResult = fetchRecentReleases(slug, limit = 15)
+        if (listResult.isSuccess) {
+          val best = selectBestRelease(listResult.getOrThrow(), includePrereleases = true)
+          if (best != null) {
+            return@withContext Result.success(best)
+          }
+        }
+      }
+
       val latestResponse = executeGitHubApiGet("https://api.github.com/repos/$slug/releases/latest")
       if (latestResponse.isSuccess) {
         val parsed = parseReleaseJson(slug, JSONObject(latestResponse.getOrThrow()))
@@ -339,17 +412,16 @@ object GitHubReleasesClient {
         }
       }
 
-      // Fallback to /releases list (filtering out pre-releases unless explicitly requested)
+      // Fallback to /releases list (strictly filtering out pre-releases unless explicitly requested)
       val listResult = fetchRecentReleases(slug, limit = 10)
       listResult.fold(
         onSuccess = { releases ->
-          val eligible = if (includePrereleases) releases else releases.filter { !it.prerelease }
-          val best = eligible.firstOrNull { it.hasInstallableApk } ?: eligible.firstOrNull()
+          val best = selectBestRelease(releases, includePrereleases = includePrereleases)
           if (best != null) {
             Result.success(best)
           } else {
             Result.failure(
-              IOException("No stable GitHub Releases found in $slug yet. Run the Build & Publish workflow first.")
+              IOException("No stable GitHub Releases found in $slug yet. Run the release workflow first.")
             )
           }
         },

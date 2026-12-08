@@ -306,6 +306,37 @@
         "publishedAtMillis",
         "updatedAt"
       ]
+    },
+    "FreeCourse": {
+      "title": "Free Online Course",
+      "description": "Curated external free online course added by Super Admin with HTTPS registration URL, optional deadline, and admin block toggle. Opened inside the app via secure WebView for Students and Staff.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Course display title (2..140 chars)." },
+        "provider": { "type": "string", "description": "Platform or provider name (e.g., Coursera, Google, NPTEL)." },
+        "category": { "type": "string", "description": "Topic category (e.g., Programming, AI & Data, Cloud)." },
+        "description": { "type": "string", "description": "Short description of the free course." },
+        "registrationUrl": { "type": "string", "description": "Validated HTTPS registration web URL opened in-app." },
+        "deadlineMillis": { "type": "integer", "description": "Optional registration deadline epoch ms (0 = no deadline)." },
+        "blocked": { "type": "boolean", "description": "Whether Super Admin has blocked registration for this course." },
+        "createdByUid": { "type": "string", "description": "Firebase UID of the Super Admin who created the entry." },
+        "createdByName": { "type": "string", "description": "Display name of the Super Admin who created the entry." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the latest update." }
+      },
+      "required": [
+        "title",
+        "provider",
+        "category",
+        "description",
+        "registrationUrl",
+        "deadlineMillis",
+        "blocked",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -348,6 +379,10 @@
     "/app_updates/{releaseId}": {
       "schema": { "$ref": "#/entities/AppUpdateRelease" },
       "description": "Real-time in-app version release config written by Super Admin and read by all signed-in users."
+    },
+    "/free_courses/{freeCourseId}": {
+      "schema": { "$ref": "#/entities/FreeCourse" },
+      "description": "External free online courses curated by Super Admin with in-app HTTPS registration, optional deadline, and admin block toggle."
     }
   }
 }

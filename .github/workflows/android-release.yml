@@ -1,4 +1,4 @@
-name: Build & Publish
+name: 2. Release to All Accounts
 
 on:
   push:
@@ -6,8 +6,13 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      admin_only_prerelease:
+        description: 'Admin-only Pre-Release (leave UNTICKED = ALL accounts get update; TICK = ONLY Super Admin)'
+        required: false
+        default: false
+        type: boolean
       tag_name:
-        description: 'Release tag (e.g. v5.1 — leave blank to auto-bump)'
+        description: 'Release tag (e.g. v5.2 — leave blank to auto-bump)'
         required: false
         default: ''
         type: string
@@ -30,11 +35,29 @@ on:
         required: false
         default: ''
         type: string
-      prerelease:
-        description: 'Mark as pre-release (skips auto-publishing to Firestore in-app update feed)'
+  workflow_call:
+    inputs:
+      admin_only_prerelease:
+        description: 'true = Super Admin only pre-release; false = release to all accounts'
         required: false
         default: false
         type: boolean
+      tag_name:
+        required: false
+        default: ''
+        type: string
+      build_type:
+        required: false
+        default: 'auto'
+        type: string
+      release_notes:
+        required: false
+        default: ''
+        type: string
+      minimum_version_code:
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -113,6 +136,7 @@ jobs:
           INPUT_TAG_NAME: ${{ inputs.tag_name }}
           INPUT_BUILD_TYPE: ${{ inputs.build_type }}
           INPUT_MIN_VERSION_CODE: ${{ inputs.minimum_version_code }}
+          IS_PRERELEASE: ${{ inputs.admin_only_prerelease == true }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -140,7 +164,7 @@ jobs:
             return f"{maj}.{mino + 1}", (maj, mino + 1, 0)
 
           existing_tags = set()
-          highest_semver = parse_semver(gradle_version_name)
+          highest_stable_semver = parse_semver(gradle_version_name)
           highest_code = gradle_version_code
           previous_min_version_code = 0
 
@@ -151,9 +175,10 @@ jobs:
               if not tag:
                 continue
               existing_tags.add(tag)
-              sv = parse_semver(tag)
-              if sv > highest_semver:
-                highest_semver = sv
+              if "-" not in tag:
+                sv = parse_semver(tag)
+                if sv > highest_stable_semver:
+                  highest_stable_semver = sv
               m_build = re.search(r'[\+bB](\d+)$', tag)
               if m_build:
                 highest_code = max(highest_code, int(m_build.group(1)))
@@ -166,16 +191,18 @@ jobs:
             try:
               for rel in json.loads(gh_rel.stdout):
                 tag = (rel.get("tag_name") or "").strip()
+                is_rel_pre = bool(rel.get("prerelease", False))
                 if tag:
                   existing_tags.add(tag)
-                  sv = parse_semver(tag)
-                  if sv > highest_semver:
-                    highest_semver = sv
+                  if not is_rel_pre and "-" not in tag:
+                    sv = parse_semver(tag)
+                    if sv > highest_stable_semver:
+                      highest_stable_semver = sv
                 body = rel.get("body") or ""
                 m_comment = re.search(r'portal-build-code:\s*(\d+)', body)
                 if m_comment:
                   highest_code = max(highest_code, int(m_comment.group(1)))
-                if previous_min_version_code == 0 and not rel.get("prerelease", False):
+                if previous_min_version_code == 0 and not is_rel_pre:
                   m_min = re.search(r'portal-min-version-code:\s*(\d+)', body)
                   if m_min:
                     previous_min_version_code = int(m_min.group(1))
@@ -189,6 +216,7 @@ jobs:
           input_tag = (os.environ.get("INPUT_TAG_NAME") or "").strip()
           input_build_type = (os.environ.get("INPUT_BUILD_TYPE") or "auto").strip().lower()
           input_min_code = (os.environ.get("INPUT_MIN_VERSION_CODE") or "").strip()
+          is_prerelease = (os.environ.get("IS_PRERELEASE") or "false").strip().lower() == "true"
           ref_type = (os.environ.get("REF_TYPE") or "").strip()
           ref_name = (os.environ.get("REF_NAME") or "").strip()
 
@@ -199,10 +227,20 @@ jobs:
             tag_name = ref_name
             version_name = re.sub(r'^[vV]', '', ref_name)
           else:
-            version_name, bumped_tuple = bump_minor(highest_semver)
-            while f"v{version_name}" in existing_tags:
-              version_name, bumped_tuple = bump_minor(bumped_tuple)
-            tag_name = f"v{version_name}"
+            base_version, bumped_tuple = bump_minor(highest_stable_semver)
+            if is_prerelease:
+              candidate = f"v{base_version}-admin"
+              attempt = 1
+              while candidate in existing_tags:
+                attempt += 1
+                candidate = f"v{base_version}-admin.{attempt}"
+              tag_name = candidate
+              version_name = tag_name[1:]
+            else:
+              while f"v{base_version}" in existing_tags:
+                base_version, bumped_tuple = bump_minor(bumped_tuple)
+              version_name = base_version
+              tag_name = f"v{version_name}"
 
           if not re.match(r'^[0-9A-Za-z._+-]+$', version_name):
             print(f"::error title=Invalid Release Tag::Invalid release tag/version: {tag_name}")
@@ -218,7 +256,9 @@ jobs:
             print(f"::error title=Invalid Version Code::versionCode out of range (1..100000): {version_code}")
             raise SystemExit(1)
 
-          if input_min_code:
+          if is_prerelease:
+            min_version_code = 0
+          elif input_min_code:
             if not input_min_code.isdigit():
               print(f"::error title=Invalid minimum_version_code::Must be a positive integer: {input_min_code}")
               raise SystemExit(1)
@@ -226,7 +266,10 @@ jobs:
           else:
             min_version_code = previous_min_version_code
 
-          release_title = f"Institute Learning Portal v{version_name}"
+          if is_prerelease:
+            release_title = f"Admin Pre-Release v{version_name}"
+          else:
+            release_title = f"Institute Learning Portal v{version_name}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"version_name={version_name}\n")
@@ -235,8 +278,9 @@ jobs:
             out.write(f"release_title={release_title}\n")
             out.write(f"build_type={input_build_type}\n")
             out.write(f"min_version_code={min_version_code}\n")
+            out.write(f"is_prerelease={'true' if is_prerelease else 'false'}\n")
 
-          print(f"Resolved release: tag={tag_name}, versionName={version_name}, versionCode={version_code}, minVersionCode={min_version_code}, buildType={input_build_type}")
+          print(f"Resolved release: tag={tag_name}, versionName={version_name}, versionCode={version_code}, minVersionCode={min_version_code}, buildType={input_build_type}, isPrerelease={is_prerelease}")
           PY
 
       - name: Apply Release Version to app/build.gradle.kts
@@ -437,19 +481,24 @@ jobs:
           RELEASE_TITLE: ${{ steps.version.outputs.release_title }}
           APK_PATH: ${{ steps.package.outputs.apk_path }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
-          IS_PRERELEASE: ${{ inputs.prerelease == true }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
           set -o pipefail
-          PRERELEASE_FLAG=()
+          CREATE_FLAGS=()
+          EDIT_FLAGS=()
           if [[ "$IS_PRERELEASE" == "true" ]]; then
-            PRERELEASE_FLAG+=(--prerelease)
+            CREATE_FLAGS+=(--prerelease)
+            EDIT_FLAGS+=(--prerelease)
+          else
+            CREATE_FLAGS+=(--latest)
+            EDIT_FLAGS+=(--prerelease=false --latest)
           fi
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             if ! (gh release edit "$TAG_NAME" \
               --title "$RELEASE_TITLE" \
               --notes-file dist-release/release-notes.md \
-              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"} && \
+              ${EDIT_FLAGS[@]+"${EDIT_FLAGS[@]}"} && \
               gh release upload "$TAG_NAME" "$APK_PATH" dist-release/SHA256SUMS.txt --clobber) 2>&1 | tee /tmp/release.log; then
               ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
               echo "::error title=GitHub Release Update Failed::${ERR_MSG}"
@@ -461,7 +510,7 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file dist-release/release-notes.md \
-              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"} 2>&1 | tee /tmp/release.log; then
+              ${CREATE_FLAGS[@]+"${CREATE_FLAGS[@]}"} 2>&1 | tee /tmp/release.log; then
               ERR_MSG=$(tail -n 5 /tmp/release.log | tr '\n' ' ')
               echo "::error title=GitHub Release Create Failed::${ERR_MSG}"
               exit 1
@@ -471,8 +520,15 @@ jobs:
           APK_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${APK_NAME}"
           echo "apk_download_url=${APK_DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
 
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            AUDIENCE_LABEL="🧪 **Admin-Only Pre-Release** (ONLY Super Admin receives this update; Staff & Students stay on stable)"
+          else
+            AUDIENCE_LABEL="🚀 **All Accounts Stable Release** (Super Admin, Staff & Students all receive this update)"
+          fi
+
           {
             echo "### ✅ Published GitHub Release \`${TAG_NAME}\`"
+            echo "- **Audience**: ${AUDIENCE_LABEL}"
             echo "- **Version**: \`v${{ steps.version.outputs.version_name }}\` (Build \`${{ steps.version.outputs.version_code }}\`)"
             echo "- **Variant**: \`${{ steps.signing.outputs.actual_variant }}\`"
             echo "- **Minimum Mandatory Build**: \`${{ steps.version.outputs.min_version_code }}\`"
@@ -481,7 +537,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Auto-Publish In-App Update Feed to Firestore
-        if: ${{ inputs.prerelease != true }}
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -489,26 +544,32 @@ jobs:
           MIN_VERSION_CODE: ${{ steps.version.outputs.min_version_code }}
           RELEASE_TITLE: ${{ steps.version.outputs.release_title }}
           APK_DOWNLOAD_URL: ${{ steps.gh_release.outputs.apk_download_url }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           if [[ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]]; then
             {
               echo ""
               echo "ℹ️ **Firestore Auto-Broadcast skipped** (\`FIREBASE_SERVICE_ACCOUNT_JSON\` secret not set)."
-              echo "- APKs built by this workflow automatically check **GitHub Releases** directly on launch and via *Check for Updates Now*."
-              echo "- To also push instant Firestore broadcasts to older installed builds, add a Firebase Service Account JSON as repository secret \`FIREBASE_SERVICE_ACCOUNT_JSON\`."
+              if [[ "$IS_PRERELEASE" == "true" ]]; then
+                echo "- Your **Super Admin** app automatically detects this GitHub Pre-Release on launch and via *Check for Updates*."
+                echo "- Students and Staff ignore pre-releases and stay on the stable release."
+              else
+                echo "- All APKs (Super Admin, Staff & Students) automatically detect this stable GitHub Release on launch and via *Check for Updates*."
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           python3 - <<'PY'
-          import base64, datetime, json, os, pathlib, subprocess, tempfile, time, urllib.parse, urllib.request
+          import base64, datetime, json, os, pathlib, subprocess, tempfile, time, urllib.error, urllib.parse, urllib.request
 
           sa = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"])
           client_email = sa["client_email"]
           private_key = sa["private_key"]
           project_id = sa.get("project_id") or "gen-lang-client-0916654373"
           database_id = "ai-studio-android-eduporta-0f5e0f22-a2f7-4e5d-855c-31ce94d5647b"
+          is_prerelease = (os.environ.get("IS_PRERELEASE") or "false").strip().lower() == "true"
 
           def b64url(data: bytes) -> str:
             return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -557,10 +618,13 @@ jobs:
           now_millis = int(time.time() * 1000)
           now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-          doc_url = (
+          target_doc = "admin_prerelease" if is_prerelease else "latest"
+          publisher_name = "GitHub Admin Pre-Release" if is_prerelease else "GitHub Build & Publish"
+          doc_base = (
             f"https://firestore.googleapis.com/v1/projects/{project_id}"
-            f"/databases/{database_id}/documents/app_updates/latest"
+            f"/databases/{database_id}/documents/app_updates"
           )
+          doc_url = f"{doc_base}/{target_doc}"
           payload = {
             "fields": {
               "versionCode": {"integerValue": str(version_code)},
@@ -568,10 +632,10 @@ jobs:
               "releaseTitle": {"stringValue": release_title},
               "releaseNotes": {"stringValue": release_notes},
               "downloadUrl": {"stringValue": download_url},
-              "mandatory": {"booleanValue": min_version_code > 0},
+              "mandatory": {"booleanValue": (not is_prerelease) and (min_version_code > 0)},
               "active": {"booleanValue": True},
               "publishedByUid": {"stringValue": "github_actions"},
-              "publishedByName": {"stringValue": "GitHub Build & Publish"},
+              "publishedByName": {"stringValue": publisher_name},
               "publishedAtMillis": {"integerValue": str(now_millis)},
               "updatedAt": {"timestampValue": now_iso},
             }
@@ -589,10 +653,29 @@ jobs:
             if resp.status not in (200, 201):
               raise RuntimeError(f"Firestore PATCH failed with HTTP {resp.status}")
 
+          # When releasing to ALL accounts, clean up stale admin_prerelease doc so Admin transitions cleanly to stable.
+          if not is_prerelease:
+            try:
+              del_req = urllib.request.Request(
+                f"{doc_base}/admin_prerelease",
+                method="DELETE",
+                headers={"Authorization": f"Bearer {access_token}"},
+              )
+              with urllib.request.urlopen(del_req, timeout=15):
+                pass
+            except urllib.error.HTTPError as err:
+              if err.code != 404:
+                print(f"Notice: could not clear app_updates/admin_prerelease (HTTP {err.code})")
+            except Exception as err:
+              print(f"Notice: could not clear app_updates/admin_prerelease ({err})")
+
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
             with open(summary_path, "a", encoding="utf-8") as sf:
               sf.write("\n### 🔔 Firestore In-App Update Feed Updated\n")
-              sf.write(f"- Live broadcast pushed to `app_updates/latest` (`v{version_name}`, Build `{version_code}`).\n")
-          print(f"Firestore app_updates/latest updated to v{version_name} (Build {version_code})")
+              if is_prerelease:
+                sf.write(f"- 🧪 Admin-only pre-release pushed to `app_updates/admin_prerelease` (`v{version_name}`, Build `{version_code}`). Students & Staff are unaffected.\n")
+              else:
+                sf.write(f"- 🚀 Live broadcast pushed to `app_updates/latest` (`v{version_name}`, Build `{version_code}`) for **ALL accounts**.\n")
+          print(f"Firestore app_updates/{target_doc} updated to v{version_name} (Build {version_code})")
           PY

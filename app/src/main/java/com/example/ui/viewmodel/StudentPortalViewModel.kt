@@ -15,6 +15,7 @@ import com.example.data.model.CourseRequestRecord
 import com.example.data.model.CourseSuggestion
 import com.example.data.model.ExamAutoValidationReport
 import com.example.data.model.ExamValidationEngine
+import com.example.data.model.FreeCourse
 import com.example.data.model.MaterialFileType
 import com.example.data.model.RandomizedMcqQuestion
 import com.example.data.model.StudentEngagementEngine
@@ -22,6 +23,7 @@ import com.example.data.model.StudentRecord
 import com.example.data.model.TestMode
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
+import com.example.data.repository.AppUpdateReleaseResolver
 import com.example.data.repository.GitHubReleaseConfigStore
 import com.example.data.repository.GitHubReleasesClient
 import com.example.data.repository.GoogleDriveRepository
@@ -185,6 +187,23 @@ class StudentPortalViewModel(
         initialValue = emptyList(),
       )
 
+  val freeCoursesState: StateFlow<List<FreeCourse>> =
+    portalRepository.observeFreeCourses()
+      .map { list -> list.filterNot { it.blocked } }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        Log.w(TAG, "Error observing free courses", firestoreError ?: error)
+        emit(emptyList())
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
   val serverLoginDatesState: StateFlow<Set<String>> =
     myActivityLogsState
       .map { logs -> StudentEngagementEngine.extractDateKeysFromLogs(logs) }
@@ -297,13 +316,12 @@ class StudentPortalViewModel(
       } else {
         null
       }
-      val bestRelease = when {
-        firestoreRelease != null && githubRelease != null ->
-          if (githubRelease.versionCode > firestoreRelease.versionCode) githubRelease else firestoreRelease
-        firestoreRelease != null -> firestoreRelease
-        githubRelease != null -> githubRelease
-        else -> null
-      }
+      val bestRelease = AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = firestoreRelease,
+        adminPreReleaseFirestore = null,
+        githubRelease = githubRelease,
+        isSuperAdmin = false,
+      )
       if (bestRelease != null) {
         _manualAppUpdateOverride.value = bestRelease
       }
@@ -332,14 +350,12 @@ class StudentPortalViewModel(
         null
       }
 
-      val resolvedRelease = when {
-        firestoreRelease != null && githubRelease != null -> {
-          if (githubRelease.versionCode > firestoreRelease.versionCode) githubRelease else firestoreRelease
-        }
-        firestoreRelease != null -> firestoreRelease
-        githubRelease != null -> githubRelease
-        else -> null
-      }
+      val resolvedRelease = AppUpdateReleaseResolver.pickBestRelease(
+        stableFirestore = firestoreRelease,
+        adminPreReleaseFirestore = null,
+        githubRelease = githubRelease,
+        isSuperAdmin = false,
+      )
 
       if (resolvedRelease != null) {
         _manualAppUpdateOverride.value = resolvedRelease

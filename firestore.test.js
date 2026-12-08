@@ -822,6 +822,29 @@ test("Super Admin launches app updates with HTTPS URLs; Staff and Students can r
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+
+  // Super Admin publishes an Admin-Only Pre-Release; Staff & Students cannot read it or list app_updates
+  await assertSucceeds(
+    admin.collection("app_updates").doc("admin_prerelease").set({
+      versionCode: 3,
+      versionName: "2.1-admin",
+      releaseTitle: "Admin Pre-Release v2.1-admin",
+      releaseNotes: "Internal test build",
+      downloadUrl: "https://github.com/org/portal/releases/download/v2.1-admin/app.apk",
+      mandatory: false,
+      active: true,
+      publishedByUid: SUPER_ADMIN_UID,
+      publishedByName: "Super Admin",
+      publishedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(admin.collection("app_updates").doc("admin_prerelease").get());
+  await assertSucceeds(admin.collection("app_updates").get());
+  await assertFails(staff.collection("app_updates").doc("admin_prerelease").get());
+  await assertFails(alice.collection("app_updates").doc("admin_prerelease").get());
+  await assertFails(staff.collection("app_updates").get());
+  await assertFails(alice.collection("app_updates").get());
 });
 
 test("Bootstrapped staff mitkolar23@gmail.com gets Staff access immediately and respects deactivation", async () => {
@@ -1237,6 +1260,133 @@ test("Security Audit: Student cannot spoof privileged activity_logs or another s
     })
   );
 });
+
+test("Free Online Courses: Super Admin manages CRUD/block/deadline with HTTPS validation; Students & Staff read only", async () => {
+  const past = new Date(Date.now() - 5000);
+  const futureDeadline = Date.now() + 7 * 24 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("staff").doc(STAFF_DOC_ID).set({
+      fullName: "Prof. Arjun Kapoor",
+      email: STAFF_EMAIL,
+      department: "CS",
+      designation: "Lecturer",
+      active: true,
+      createdBy: SUPER_ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const admin = superAdminDb();
+  const staff = staffDb();
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  const validFreeCourse = {
+    title: "Google Cloud Fundamentals Free Certificate",
+    provider: "Google",
+    category: "Cloud",
+    description: "Free hands-on cloud computing course with registration inside the app.",
+    registrationUrl: "https://www.cloudskillsboost.google/course_templates/60",
+    deadlineMillis: futureDeadline,
+    blocked: false,
+    createdByUid: SUPER_ADMIN_UID,
+    createdByName: "Super Admin",
+    createdAt: past,
+    updatedAt: past,
+  };
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauth.collection("free_courses").get());
+  await assertFails(unauth.collection("free_courses").doc("fc_1").set(validFreeCourse));
+
+  // Reject non-HTTPS / javascript: / negative deadline URLs even for Super Admin
+  await assertFails(
+    admin.collection("free_courses").doc("fc_bad_http").set({
+      ...validFreeCourse,
+      registrationUrl: "http://insecure.example.com/free-course",
+    })
+  );
+  await assertFails(
+    admin.collection("free_courses").doc("fc_bad_js").set({
+      ...validFreeCourse,
+      registrationUrl: "javascript:alert(1)",
+    })
+  );
+  await assertFails(
+    admin.collection("free_courses").doc("fc_bad_deadline").set({
+      ...validFreeCourse,
+      deadlineMillis: -100,
+    })
+  );
+
+  // Staff and Student CANNOT create free courses
+  await assertFails(
+    staff.collection("free_courses").doc("fc_staff").set({
+      ...validFreeCourse,
+      createdByUid: STAFF_UID,
+    })
+  );
+  await assertFails(
+    alice.collection("free_courses").doc("fc_student").set({
+      ...validFreeCourse,
+      createdByUid: ALICE_UID,
+    })
+  );
+
+  // Super Admin creates valid free course
+  await assertSucceeds(admin.collection("free_courses").doc("fc_1").set(validFreeCourse));
+
+  // Super Admin, Staff, and Student can read & list free courses
+  await assertSucceeds(admin.collection("free_courses").get());
+  await assertSucceeds(staff.collection("free_courses").get());
+  await assertSucceeds(alice.collection("free_courses").get());
+  await assertSucceeds(alice.collection("free_courses").doc("fc_1").get());
+
+  // Super Admin can block/unblock and update deadline (partial update)
+  await assertSucceeds(
+    admin.collection("free_courses").doc("fc_1").update({
+      blocked: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    admin.collection("free_courses").doc("fc_1").update({
+      blocked: false,
+      deadlineMillis: futureDeadline + 86400000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Immutable createdAt/createdByUid cannot be altered on update
+  await assertFails(
+    admin.collection("free_courses").doc("fc_1").update({
+      createdByUid: STAFF_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Staff and Student CANNOT block, edit, or delete free courses
+  await assertFails(
+    staff.collection("free_courses").doc("fc_1").update({
+      blocked: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    alice.collection("free_courses").doc("fc_1").update({
+      blocked: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(staff.collection("free_courses").doc("fc_1").delete());
+  await assertFails(alice.collection("free_courses").doc("fc_1").delete());
+
+  // Super Admin can delete free course
+  await assertSucceeds(admin.collection("free_courses").doc("fc_1").delete());
+});
+
 
 
 

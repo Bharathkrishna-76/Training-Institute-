@@ -2199,11 +2199,41 @@ class PortalRepository(
     )
   }
 
-  suspend fun fetchLatestAppUpdateFromServer(): Result<AppUpdateRelease?> {
-    val docPath = "app_updates/latest"
+  fun observeAdminPreReleaseUpdate(): Flow<AppUpdateRelease?> = flow {
+    val uid = requireUserId()
+    val docPath = "app_updates/${AppUpdateRelease.ADMIN_PRERELEASE_DOC_ID}"
+    emitAll(
+      db.collection("app_updates")
+        .document(AppUpdateRelease.ADMIN_PRERELEASE_DOC_ID)
+        .snapshots()
+        .map { snapshot ->
+          if (!snapshot.exists()) {
+            null
+          } else {
+            snapshot.toObject(
+              AppUpdateRelease::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+          }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.GET, docPath, uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun fetchLatestAppUpdateFromServer(): Result<AppUpdateRelease?> =
+    fetchAppUpdateDocFromServer(AppUpdateRelease.LATEST_DOC_ID)
+
+  suspend fun fetchAdminPreReleaseUpdateFromServer(): Result<AppUpdateRelease?> =
+    fetchAppUpdateDocFromServer(AppUpdateRelease.ADMIN_PRERELEASE_DOC_ID)
+
+  private suspend fun fetchAppUpdateDocFromServer(docId: String): Result<AppUpdateRelease?> {
+    val docPath = "app_updates/$docId"
     return try {
       requireUserId()
-      val ref = db.collection("app_updates").document("latest")
+      val ref = db.collection("app_updates").document(docId)
       val snapshot = try {
         ref.get(Source.SERVER).await()
       } catch (e: CancellationException) {
@@ -2589,6 +2619,269 @@ class PortalRepository(
       throw e
     } catch (_: Exception) {
       // Ignore gracefully when deployed Firestore rules do not yet include course_catalog
+    }
+  }
+
+  // --- FREE ONLINE COURSES (SUPER ADMIN CRUD + IN-APP REGISTRATION CATALOG) ---
+
+  fun observeFreeCourses(): Flow<List<com.example.data.model.FreeCourse>> = flow {
+    val uid = requireUserId()
+    emitAll(
+      db.collection("free_courses")
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            com.example.data.model.FreeCourse::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          ).sortedWith(
+            compareBy<com.example.data.model.FreeCourse> { it.blocked }
+              .thenBy { it.isDeadlineExpired() }
+              .thenByDescending { it.createdAt?.seconds ?: 0L }
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, "free_courses", uid)
+          throw error
+        }
+    )
+  }
+
+  suspend fun createFreeCourse(
+    title: String,
+    provider: String,
+    category: String,
+    description: String,
+    registrationUrl: String,
+    deadlineMillis: Long,
+    blocked: Boolean,
+    actorName: String,
+  ): Result<String> {
+    val cleanTitle = title.trim()
+    val validatedUrl = com.example.data.model.FreeCourseValidator.normalizeAndValidateUrl(registrationUrl)
+      ?: return Result.failure(
+        IllegalArgumentException("Enter a valid HTTPS registration link (https://...).")
+      )
+    val cleanProvider = provider.trim()
+      .ifBlank { com.example.data.model.FreeCourseValidator.inferProviderFromUrl(validatedUrl) }
+      .ifBlank { "Online Platform" }
+      .take(80)
+    val cleanCategory = category.trim().ifBlank { "General" }.take(60)
+    val cleanDesc = description.trim().take(1200)
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+
+    if (cleanTitle.length !in 2..140) {
+      return Result.failure(IllegalArgumentException("Course title must be 2 to 140 characters."))
+    }
+    if (deadlineMillis < 0L) {
+      return Result.failure(IllegalArgumentException("Deadline cannot be negative."))
+    }
+
+    val docRef = db.collection("free_courses").document()
+    return try {
+      val uid = requireUserId()
+      val payload = mapOf(
+        "title" to cleanTitle,
+        "provider" to cleanProvider,
+        "category" to cleanCategory,
+        "description" to cleanDesc,
+        "registrationUrl" to validatedUrl,
+        "deadlineMillis" to deadlineMillis,
+        "blocked" to blocked,
+        "createdByUid" to uid,
+        "createdByName" to cleanActorName,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = cleanActorName,
+        studentId = "",
+        studentEmail = "",
+        action = "CREATE_FREE_COURSE",
+        details = "Added free course '$cleanTitle' ($cleanProvider)",
+      )
+      Result.success(docRef.id)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateFreeCourse(
+    existing: com.example.data.model.FreeCourse,
+    title: String,
+    provider: String,
+    category: String,
+    description: String,
+    registrationUrl: String,
+    deadlineMillis: Long,
+    blocked: Boolean,
+    actorName: String,
+  ): Result<Unit> {
+    if (existing.id.isBlank()) {
+      return Result.failure(IllegalArgumentException("Free course ID is required."))
+    }
+    val cleanTitle = title.trim()
+    val validatedUrl = com.example.data.model.FreeCourseValidator.normalizeAndValidateUrl(registrationUrl)
+      ?: return Result.failure(
+        IllegalArgumentException("Enter a valid HTTPS registration link (https://...).")
+      )
+    val cleanProvider = provider.trim()
+      .ifBlank { com.example.data.model.FreeCourseValidator.inferProviderFromUrl(validatedUrl) }
+      .ifBlank { "Online Platform" }
+      .take(80)
+    val cleanCategory = category.trim().ifBlank { "General" }.take(60)
+    val cleanDesc = description.trim().take(1200)
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+
+    if (cleanTitle.length !in 2..140) {
+      return Result.failure(IllegalArgumentException("Course title must be 2 to 140 characters."))
+    }
+    if (deadlineMillis < 0L) {
+      return Result.failure(IllegalArgumentException("Deadline cannot be negative."))
+    }
+
+    val docPath = "free_courses/${existing.id}"
+    return try {
+      requireUserId()
+      db.collection("free_courses").document(existing.id)
+        .update(
+          mapOf(
+            "title" to cleanTitle,
+            "provider" to cleanProvider,
+            "category" to cleanCategory,
+            "description" to cleanDesc,
+            "registrationUrl" to validatedUrl,
+            "deadlineMillis" to deadlineMillis,
+            "blocked" to blocked,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = cleanActorName,
+        studentId = "",
+        studentEmail = "",
+        action = "UPDATE_FREE_COURSE",
+        details = "Updated free course '$cleanTitle' (${if (blocked) "Blocked" else "Open"})",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun setFreeCourseBlocked(
+    course: com.example.data.model.FreeCourse,
+    blocked: Boolean,
+    actorName: String,
+  ): Result<Unit> {
+    if (course.id.isBlank()) {
+      return Result.failure(IllegalArgumentException("Free course ID is required."))
+    }
+    val docPath = "free_courses/${course.id}"
+    return try {
+      requireUserId()
+      db.collection("free_courses").document(course.id)
+        .update(
+          mapOf(
+            "blocked" to blocked,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = actorName.trim().ifBlank { "Super Admin" },
+        studentId = "",
+        studentEmail = "",
+        action = if (blocked) "BLOCK_FREE_COURSE" else "UNBLOCK_FREE_COURSE",
+        details = "${if (blocked) "Blocked" else "Unblocked"} free course '${course.title}'",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateFreeCourseDeadline(
+    course: com.example.data.model.FreeCourse,
+    deadlineMillis: Long,
+    actorName: String,
+  ): Result<Unit> {
+    if (course.id.isBlank()) {
+      return Result.failure(IllegalArgumentException("Free course ID is required."))
+    }
+    if (deadlineMillis < 0L) {
+      return Result.failure(IllegalArgumentException("Deadline cannot be negative."))
+    }
+    val docPath = "free_courses/${course.id}"
+    return try {
+      requireUserId()
+      db.collection("free_courses").document(course.id)
+        .update(
+          mapOf(
+            "deadlineMillis" to deadlineMillis,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = actorName.trim().ifBlank { "Super Admin" },
+        studentId = "",
+        studentEmail = "",
+        action = "UPDATE_FREE_COURSE_DEADLINE",
+        details = if (deadlineMillis == 0L) {
+          "Cleared deadline for free course '${course.title}'"
+        } else {
+          "Updated registration deadline for free course '${course.title}'"
+        },
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteFreeCourse(
+    course: com.example.data.model.FreeCourse,
+    actorName: String,
+  ): Result<Unit> {
+    if (course.id.isBlank()) {
+      return Result.failure(IllegalArgumentException("Free course ID is required."))
+    }
+    val docPath = "free_courses/${course.id}"
+    return try {
+      requireUserId()
+      db.collection("free_courses").document(course.id).delete().await()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = actorName.trim().ifBlank { "Super Admin" },
+        studentId = "",
+        studentEmail = "",
+        action = "DELETE_FREE_COURSE",
+        details = "Removed free course '${course.title}'",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
     }
   }
 

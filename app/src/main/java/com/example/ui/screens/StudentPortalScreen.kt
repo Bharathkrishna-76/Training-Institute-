@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
@@ -148,6 +149,7 @@ import com.example.data.model.CourseCatalogEntry
 import com.example.data.model.CourseMaterial
 import com.example.data.model.CourseRequestRecord
 import com.example.data.model.CourseSuggestion
+import com.example.data.model.FreeCourse
 import com.example.data.model.ImprovementActionType
 import com.example.data.model.StudentEngagementEngine
 import com.example.data.model.StudentRecord
@@ -166,10 +168,13 @@ import com.example.ui.components.AnimatedExamTimer
 import com.example.ui.components.CourseListSkeleton
 import com.example.ui.components.DashboardMetricsSkeleton
 import com.example.ui.components.ExamSessionSkeleton
+import com.example.ui.components.FreeCourseCard
+import com.example.ui.components.FreeCourseWebRegistrationDialog
 import com.example.ui.components.GradientHeroBannerCard
 import com.example.ui.components.IconBadgeStyle
 import com.example.ui.components.MaterialListSkeleton
 import com.example.ui.components.OutlinedEditorialCard
+import com.example.ui.components.StudentFreeCoursesSectionHeader
 import com.example.ui.components.PortalOutlinedActionButton
 import com.example.ui.components.PortalPrimaryButton
 import com.example.ui.components.PortalSoftActionButton
@@ -257,6 +262,7 @@ fun StudentPortalScreen(
   val appUpdateRelease by viewModel.appUpdateState.collectAsStateWithLifecycle()
   val isRefreshingEnrollment by viewModel.isRefreshingEnrollment.collectAsStateWithLifecycle()
   val courseCatalogEntries by viewModel.courseCatalogState.collectAsStateWithLifecycle()
+  val freeCourses by viewModel.freeCoursesState.collectAsStateWithLifecycle()
   val serverLoginDates by viewModel.serverLoginDatesState.collectAsStateWithLifecycle()
   val serverCourseRequests by viewModel.serverCourseRequestsState.collectAsStateWithLifecycle()
 
@@ -265,9 +271,17 @@ fun StudentPortalScreen(
   var autoStartUpdateDownload by remember { mutableStateOf(false) }
   var isCheckingUpdates by remember { mutableStateOf(false) }
   var showGlobalFocusTimer by remember { mutableStateOf(false) }
+  var webRegistrationFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
   var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   val snackbarHostState = remember { SnackbarHostState() }
   val coroutineScope = rememberCoroutineScope()
+
+  if (webRegistrationFreeCourse != null) {
+    FreeCourseWebRegistrationDialog(
+      course = webRegistrationFreeCourse!!,
+      onDismiss = { webRegistrationFreeCourse = null },
+    )
+  }
 
   val userKey = profile.email.ifBlank { profile.uid }
   var quickFocusSessions by remember(userKey) {
@@ -902,6 +916,10 @@ fun StudentPortalScreen(
                         }
                       },
                       courseCatalog = courseCatalogEntries,
+                      freeCourses = freeCourses,
+                      onRegisterFreeCourse = { freeCourse ->
+                        webRegistrationFreeCourse = freeCourse
+                      },
                       serverLoginDates = serverLoginDates,
                       serverCourseRequests = serverCourseRequests,
                       onRecordCheckIn = {
@@ -2135,6 +2153,8 @@ internal fun StudentCoursesTab(
   isRefreshingAccess: Boolean = false,
   onRefreshRole: () -> Unit = {},
   courseCatalog: List<CourseCatalogEntry> = emptyList(),
+  freeCourses: List<FreeCourse> = emptyList(),
+  onRegisterFreeCourse: (FreeCourse) -> Unit = {},
   serverLoginDates: Set<String> = emptySet(),
   serverCourseRequests: List<CourseRequestRecord> = emptyList(),
   onRecordCheckIn: () -> Unit = {},
@@ -2263,10 +2283,18 @@ internal fun StudentCoursesTab(
     enrolledList.count { it.id in bookmarkedCourseIds }
   }
 
-  val viewCategoryTabs = remember(enrolledList.size) {
+  val visibleFreeCourses = remember(freeCourses) {
+    freeCourses.filterNot { it.blocked }
+  }
+  val openFreeCoursesCount = remember(visibleFreeCourses) {
+    visibleFreeCourses.count { it.canRegister() }
+  }
+
+  val viewCategoryTabs = remember(enrolledList.size, openFreeCoursesCount) {
     listOf(
       PortalCategoryTabItem("all", "Overview", Icons.Filled.Dashboard, testTag = "student_view_cat_all"),
       PortalCategoryTabItem("courses", "Courses", Icons.Filled.MenuBook, badgeCount = enrolledList.size, testTag = "student_view_cat_courses"),
+      PortalCategoryTabItem("free", "Free Online", Icons.Filled.Language, badgeCount = openFreeCoursesCount, testTag = "student_view_cat_free"),
       PortalCategoryTabItem("focus", "Focus", Icons.Filled.SelfImprovement, testTag = "student_view_cat_focus"),
     )
   }
@@ -2497,11 +2525,76 @@ internal fun StudentCoursesTab(
         }
       }
 
+      if (visibleFreeCourses.isNotEmpty()) {
+        item(key = "student_free_courses_hdr_inline") {
+          StudentFreeCoursesSectionHeader(
+            openCount = openFreeCoursesCount,
+            totalCount = visibleFreeCourses.size,
+          )
+        }
+        items(visibleFreeCourses, key = { "student_free_course_${it.id}" }) { freeCourse ->
+          FreeCourseCard(
+            course = freeCourse,
+            isSuperAdmin = false,
+            onRegisterInApp = onRegisterFreeCourse,
+          )
+        }
+      }
+
       if (courseSuggestions.isNotEmpty()) {
         item(key = "suggested_courses_block") {
           SuggestedCoursesSection(
             suggestions = courseSuggestions,
             onChooseCourse = { suggestion -> pendingChoiceSuggestion = suggestion },
+          )
+        }
+      }
+    }
+
+    if (selectedViewCategory == "free") {
+      item(key = "student_free_courses_hdr_tab") {
+        StudentFreeCoursesSectionHeader(
+          openCount = openFreeCoursesCount,
+          totalCount = visibleFreeCourses.size,
+        )
+      }
+      if (visibleFreeCourses.isEmpty()) {
+        item(key = "student_free_courses_empty") {
+          TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              StylishIconBadge(
+                icon = Icons.Filled.Language,
+                contentDescription = null,
+                accentColor = tokens.tealAccent,
+                size = 48.dp,
+                iconSize = 24.dp,
+              )
+              Text(
+                text = "No Free Online Courses Yet",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "When your Admin posts free online courses with registration links, they will appear right here so you can register inside the app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+            }
+          }
+        }
+      } else {
+        items(visibleFreeCourses, key = { "student_free_tab_course_${it.id}" }) { freeCourse ->
+          FreeCourseCard(
+            course = freeCourse,
+            isSuperAdmin = false,
+            onRegisterInApp = onRegisterFreeCourse,
           )
         }
       }

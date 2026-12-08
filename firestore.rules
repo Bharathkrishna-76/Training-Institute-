@@ -640,10 +640,12 @@ service cloud.firestore {
       allow delete: if isValidId(resultId) && isSuperAdmin();
     }
 
-    // 10. In-App Update Releases (Super Admin publishes; all authenticated Staff & Students receive real-time alerts)
+    // 10. In-App Update Releases (Super Admin publishes; app_updates/latest is for all signed-in users, app_updates/admin_prerelease is Super Admin test-only)
     match /app_updates/{releaseId} {
-      allow get: if isSignedIn() && isValidId(releaseId);
-      allow list: if isSignedIn();
+      allow get: if isSignedIn() &&
+                    isValidId(releaseId) &&
+                    (releaseId != 'admin_prerelease' || isSuperAdmin());
+      allow list: if isSuperAdmin();
 
       allow create: if isSuperAdmin() &&
                        isValidId(releaseId) &&
@@ -712,6 +714,58 @@ service cloud.firestore {
                                isValidCourseCatalog(incoming());
 
       allow delete: if isValidId(courseId) && isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 12. FREE ONLINE COURSES (/free_courses/{freeCourseId})
+    // =========================================================================
+    // Curated external free online courses managed exclusively by Super Admin.
+    // Signed-in Students and Staff can read the catalog and register in-app via
+    // validated HTTPS links; only Super Admin can create, edit, block/unblock,
+    // set deadlines, or delete entries.
+
+    function isValidFreeCourse(data) {
+      return data.keys().hasAll([
+               'title', 'provider', 'category', 'description',
+               'registrationUrl', 'deadlineMillis', 'blocked',
+               'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'title', 'provider', 'category', 'description',
+               'registrationUrl', 'deadlineMillis', 'blocked',
+               'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.description is string && data.description.size() <= 1200 &&
+             data.registrationUrl is string &&
+             data.registrationUrl.size() >= 8 && data.registrationUrl.size() <= 2000 &&
+             data.registrationUrl.matches('^https://[^\\s]+$') &&
+             data.deadlineMillis is int && data.deadlineMillis >= 0 &&
+             data.blocked is bool &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /free_courses/{freeCourseId} {
+      allow get: if isSignedIn() && isValidId(freeCourseId);
+      allow list: if isSignedIn();
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(freeCourseId) &&
+                       isValidFreeCourse(incoming()) &&
+                       incoming().createdByUid == request.auth.uid;
+
+      allow update: if isSuperAdmin() &&
+                       isValidId(freeCourseId) &&
+                       isValidFreeCourse(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdByUid == existing().createdByUid;
+
+      allow delete: if isValidId(freeCourseId) && isSuperAdmin();
     }
   }
 }

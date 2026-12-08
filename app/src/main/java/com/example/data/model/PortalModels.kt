@@ -420,6 +420,203 @@ data class AppUpdateRelease(
 ) {
   fun isUpdateAvailable(currentVersionCode: Int): Boolean =
     active && versionCode > currentVersionCode && downloadUrl.trim().startsWith("https://", ignoreCase = true)
+
+  fun isAdminPreRelease(): Boolean =
+    id == ADMIN_PRERELEASE_DOC_ID || id.startsWith(GITHUB_PRERELEASE_ID_PREFIX)
+
+  companion object {
+    const val LATEST_DOC_ID = "latest"
+    const val ADMIN_PRERELEASE_DOC_ID = "admin_prerelease"
+    const val GITHUB_PRERELEASE_ID_PREFIX = "github_prerelease_"
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FreeCourse(
+  @DocumentId val id: String = "",
+  val title: String = "",
+  val provider: String = "",
+  val category: String = "",
+  val description: String = "",
+  val registrationUrl: String = "",
+  val deadlineMillis: Long = 0L,
+  val blocked: Boolean = false,
+  val createdByUid: String = "",
+  val createdByName: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun isDeadlineSet(): Boolean = deadlineMillis > 0L
+
+  fun isDeadlineExpired(nowMillis: Long = System.currentTimeMillis()): Boolean =
+    FreeCourseValidator.isDeadlineExpired(deadlineMillis, nowMillis)
+
+  fun status(nowMillis: Long = System.currentTimeMillis()): FreeCourseStatus = when {
+    blocked -> FreeCourseStatus.BLOCKED
+    isDeadlineExpired(nowMillis) -> FreeCourseStatus.EXPIRED
+    else -> FreeCourseStatus.ACTIVE
+  }
+
+  fun canRegister(nowMillis: Long = System.currentTimeMillis()): Boolean =
+    FreeCourseValidator.canRegister(this, nowMillis)
+
+  fun displayHost(): String = FreeCourseValidator.extractDisplayHost(registrationUrl)
+}
+
+enum class FreeCourseStatus(val label: String) {
+  ACTIVE("Open"),
+  BLOCKED("Blocked"),
+  EXPIRED("Deadline Ended"),
+}
+
+object FreeCourseValidator {
+  private val SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
+  private val PRIVATE_IPV4_REGEX = Regex(
+    "^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.)"
+  )
+
+  /**
+   * Normalizes and strictly validates a Free Course registration URL.
+   * Accepts `https://...` (or bare `www.domain.tld/...` normalized to `https://`),
+   * and rejects insecure `http://`, `javascript:`, `file:`, `content:`, `data:`, `intent:`,
+   * whitespace, credentials-in-URL, or private/loopback hosts.
+   */
+  fun normalizeAndValidateUrl(rawInput: String): String? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isBlank() || trimmed.length > 2000) return null
+    if (trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
+
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("javascript:") ||
+      lower.startsWith("file:") ||
+      lower.startsWith("content:") ||
+      lower.startsWith("data:") ||
+      lower.startsWith("intent:") ||
+      lower.startsWith("blob:") ||
+      lower.startsWith("http://")
+    ) {
+      return null
+    }
+
+    val normalized = when {
+      lower.startsWith("https://") -> "https://" + trimmed.substring(8)
+      !SCHEME_REGEX.containsMatchIn(trimmed) &&
+        !trimmed.contains(":") &&
+        trimmed.contains(".") &&
+        !trimmed.startsWith(".") -> "https://$trimmed"
+      else -> return null
+    }
+
+    if (normalized.length !in 10..2000) return null
+    val uri = try {
+      java.net.URI(normalized)
+    } catch (_: Exception) {
+      return null
+    }
+    if (!"https".equals(uri.scheme, ignoreCase = true)) return null
+    if (!uri.userInfo.isNullOrBlank()) return null
+
+    val host = uri.host?.trim()?.lowercase()?.trimEnd('.') ?: return null
+    if (host.isBlank() || !host.contains(".") || host.startsWith(".")) return null
+    if (isForbiddenHost(host)) return null
+
+    return normalized
+  }
+
+  fun isSafeInAppWebUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    return normalizeAndValidateUrl(rawUrl) != null
+  }
+
+  private fun isForbiddenHost(host: String): Boolean {
+    if (host == "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host == "::1" ||
+      host == "[::1]" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80:")
+    ) {
+      return true
+    }
+    return PRIVATE_IPV4_REGEX.containsMatchIn(host)
+  }
+
+  fun extractDisplayHost(url: String): String {
+    val normalized = normalizeAndValidateUrl(url) ?: return ""
+    val host = try {
+      java.net.URI(normalized).host.orEmpty()
+    } catch (_: Exception) {
+      ""
+    }
+    return host.removePrefix("www.")
+  }
+
+  fun inferProviderFromUrl(url: String): String {
+    val host = extractDisplayHost(url).lowercase()
+    if (host.isBlank()) return ""
+    return when {
+      "coursera" in host -> "Coursera"
+      "udemy" in host -> "Udemy"
+      "edx.org" in host -> "edX"
+      "nptel" in host || "swayam" in host -> "NPTEL / SWAYAM"
+      "freecodecamp" in host -> "freeCodeCamp"
+      "khanacademy" in host -> "Khan Academy"
+      "skillshop" in host || "cloudskillsboost" in host || "grow.google" in host || "developers.google" in host -> "Google"
+      "learn.microsoft" in host -> "Microsoft Learn"
+      "aws.training" in host || "skillbuilder.aws" in host -> "AWS Skill Builder"
+      "ibm.com" in host || "skillsbuild.org" in host -> "IBM SkillsBuild"
+      "cisco" in host || "skillsforall" in host || "netacad" in host -> "Cisco Networking Academy"
+      "kaggle.com" in host -> "Kaggle"
+      "greatlearning" in host -> "Great Learning"
+      "simplilearn" in host -> "Simplilearn"
+      "linkedin.com" in host -> "LinkedIn Learning"
+      "youtube.com" in host || "youtu.be" in host -> "YouTube"
+      "harvard" in host || "cs50" in host -> "Harvard CS50"
+      "mit.edu" in host -> "MIT OpenCourseWare"
+      "stanford" in host -> "Stanford Online"
+      "github.com" in host -> "GitHub"
+      "infosys" in host -> "Infosys Springboard"
+      else -> {
+        val core = host.substringBefore(".")
+        core.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+          .take(40)
+      }
+    }
+  }
+
+  fun isDeadlineExpired(deadlineMillis: Long, nowMillis: Long = System.currentTimeMillis()): Boolean =
+    deadlineMillis > 0L && nowMillis > deadlineMillis
+
+  fun isDeadlineUrgent(deadlineMillis: Long, nowMillis: Long = System.currentTimeMillis()): Boolean {
+    if (deadlineMillis <= 0L) return false
+    val diff = deadlineMillis - nowMillis
+    return diff in 1L..(3L * 24L * 60L * 60L * 1000L)
+  }
+
+  fun formatDeadlineRemaining(deadlineMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (deadlineMillis <= 0L) return "Open • No deadline"
+    val diff = deadlineMillis - nowMillis
+    if (diff <= 0L) return "Deadline ended"
+    val totalMinutes = (diff / 60_000L).coerceAtLeast(1L)
+    val totalHours = diff / (60L * 60_000L)
+    val days = totalHours / 24L
+    val remHours = totalHours % 24L
+    return when {
+      days >= 2L -> "Ends in ${days}d ${remHours}h"
+      days == 1L -> "Ends in 1d ${remHours}h"
+      totalHours >= 1L -> "Ends in ${totalHours}h"
+      else -> "Ends in ${totalMinutes}m"
+    }
+  }
+
+  fun canRegister(course: FreeCourse, nowMillis: Long = System.currentTimeMillis()): Boolean =
+    !course.blocked &&
+      !isDeadlineExpired(course.deadlineMillis, nowMillis) &&
+      normalizeAndValidateUrl(course.registrationUrl) != null
 }
 
 sealed interface UiState<out T> {

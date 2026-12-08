@@ -607,9 +607,27 @@ fun AppUpdateNotificationBanner(
 ) {
   val tokens = LocalPortalGlassTokens.current
   val metrics = currentPortalLayoutMetrics()
-  val accentColor = if (release.mandatory) tokens.dangerText else tokens.successText
-  val pillBg = if (release.mandatory) tokens.dangerBg else tokens.successBg
-  val buttonBg = if (release.mandatory) tokens.dangerButtonBg else tokens.successButtonBg
+  val isPreRelease = release.isAdminPreRelease()
+  val accentColor = when {
+    isPreRelease -> tokens.warningText
+    release.mandatory -> tokens.dangerText
+    else -> tokens.successText
+  }
+  val pillBg = when {
+    isPreRelease -> tokens.warningBg
+    release.mandatory -> tokens.dangerBg
+    else -> tokens.successBg
+  }
+  val buttonBg = when {
+    isPreRelease -> tokens.warningText
+    release.mandatory -> tokens.dangerButtonBg
+    else -> tokens.successButtonBg
+  }
+  val badgeLabel = when {
+    isPreRelease -> "ADMIN PRE-RELEASE • TEST ONLY"
+    release.mandatory -> "REQUIRED UPDATE"
+    else -> "NEW VERSION"
+  }
 
   GlassCard(
     modifier = modifier
@@ -653,7 +671,7 @@ fun AppUpdateNotificationBanner(
               shape = RoundedCornerShape(6.dp),
             ) {
               Text(
-                text = if (release.mandatory) "REQUIRED UPDATE" else "NEW VERSION",
+                text = badgeLabel,
                 color = accentColor,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
@@ -676,7 +694,15 @@ fun AppUpdateNotificationBanner(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
-          if (release.releaseNotes.isNotBlank()) {
+          if (isPreRelease) {
+            Text(
+              text = "Visible only to Super Admin — Staff & Students remain on stable until you untick Pre-Release.",
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.warningText,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else if (release.releaseNotes.isNotBlank()) {
             Text(
               text = release.releaseNotes,
               style = MaterialTheme.typography.bodySmall,
@@ -735,18 +761,22 @@ fun PortalAppUpdateCheckSection(
 ) {
   val tokens = LocalPortalGlassTokens.current
   val hasUpdate = appUpdateRelease?.isUpdateAvailable(currentVersionCode) == true
-  val isMandatory = hasUpdate && appUpdateRelease?.mandatory == true
+  val isPreRelease = hasUpdate && appUpdateRelease?.isAdminPreRelease() == true
+  val isMandatory = hasUpdate && !isPreRelease && appUpdateRelease?.mandatory == true
   val accentColor = when {
+    isPreRelease -> tokens.warningText
     isMandatory -> tokens.dangerText
     hasUpdate -> tokens.successText
     else -> tokens.primaryAccent
   }
   val statusPillBg = when {
+    isPreRelease -> tokens.warningBg
     isMandatory -> tokens.dangerBg
     hasUpdate -> tokens.successBg
     else -> tokens.primaryAccentBg
   }
   val statusPillText = when {
+    isPreRelease -> "Admin Test v${appUpdateRelease?.versionName}"
     isMandatory -> "Required v${appUpdateRelease?.versionName}"
     hasUpdate -> "v${appUpdateRelease?.versionName} Ready"
     else -> "Up to Date"
@@ -827,12 +857,24 @@ fun PortalAppUpdateCheckSection(
                 color = MaterialTheme.colorScheme.onSurface,
               )
               Surface(
-                color = if (isMandatory) tokens.dangerBg else tokens.primaryAccentBg,
+                color = when {
+                  isPreRelease -> tokens.warningBg
+                  isMandatory -> tokens.dangerBg
+                  else -> tokens.primaryAccentBg
+                },
                 shape = RoundedCornerShape(6.dp),
               ) {
                 Text(
-                  text = if (isMandatory) "Mandatory" else "Optional",
-                  color = if (isMandatory) tokens.dangerText else tokens.primaryAccent,
+                  text = when {
+                    isPreRelease -> "Admin Pre-Release"
+                    isMandatory -> "Mandatory"
+                    else -> "Optional"
+                  },
+                  color = when {
+                    isPreRelease -> tokens.warningText
+                    isMandatory -> tokens.dangerText
+                    else -> tokens.primaryAccent
+                  },
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -982,8 +1024,17 @@ fun AppUpdatePromptDialog(
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
   val tokens = LocalPortalGlassTokens.current
-  val accentColor = if (release.mandatory) tokens.dangerText else tokens.primaryAccent
-  val buttonBg = if (release.mandatory) tokens.dangerButtonBg else tokens.primaryButtonBg
+  val isPreRelease = release.isAdminPreRelease()
+  val accentColor = when {
+    isPreRelease -> tokens.warningText
+    release.mandatory -> tokens.dangerText
+    else -> tokens.primaryAccent
+  }
+  val buttonBg = when {
+    isPreRelease -> tokens.warningText
+    release.mandatory -> tokens.dangerButtonBg
+    else -> tokens.primaryButtonBg
+  }
   val sourceLabel = remember(release.downloadUrl) {
     AppUpdateLinkNormalizer.detectSourceLabel(release.downloadUrl)
   }
@@ -1110,7 +1161,11 @@ fun AppUpdatePromptDialog(
           shape = RoundedCornerShape(8.dp),
         ) {
           Text(
-            text = if (release.mandatory) "MANDATORY UPDATE" else "NEW VERSION",
+            text = when {
+              isPreRelease -> "ADMIN PRE-RELEASE (TEST ONLY)"
+              release.mandatory -> "MANDATORY UPDATE"
+              else -> "NEW VERSION"
+            },
             color = accentColor,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,
@@ -1216,6 +1271,22 @@ fun AppUpdatePromptDialog(
                 )
               }
             }
+          }
+        }
+
+        if (isPreRelease) {
+          Surface(
+            color = tokens.warningBg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "Private Admin test build: only your Super Admin account receives this update. Staff and Students stay on the current stable version until you untick Pre-Release in GitHub Actions.",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+              color = tokens.warningText,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
           }
         }
 

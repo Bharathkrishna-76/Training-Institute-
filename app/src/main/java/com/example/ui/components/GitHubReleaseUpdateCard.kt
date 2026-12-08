@@ -287,6 +287,11 @@ fun GitHubReleasesIntegrationCard(
                 bg = tokens.primaryAccentBg,
                 fg = tokens.primaryAccent,
               )
+              GitHubMetaPill(
+                label = if (latestRelease.prerelease) "Pre-Release • Admin Only" else "Stable • All Accounts",
+                bg = if (latestRelease.prerelease) tokens.warningBg else tokens.successBg,
+                fg = if (latestRelease.prerelease) tokens.warningText else tokens.successText,
+              )
               if (apkAsset != null) {
                 GitHubMetaPill(
                   label = "${apkAsset.name} • ${AppUpdateInstaller.formatBytes(apkAsset.sizeBytes)}",
@@ -337,18 +342,21 @@ fun GitHubReleasesIntegrationCard(
                   ) {
                     Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Broadcast APK", fontWeight = FontWeight.Bold)
+                    Text(
+                      text = if (latestRelease.prerelease) "Release to All" else "Broadcast APK",
+                      fontWeight = FontWeight.Bold,
+                    )
                   }
                 },
                 secondary = { actionModifier ->
                   PortalSoftActionButton(
                     onClick = { onInstallGitHubRelease(latestRelease) },
-                    accentColor = tokens.tealAccent,
+                    accentColor = if (latestRelease.prerelease) tokens.warningText else tokens.tealAccent,
                     modifier = actionModifier.testTag("github_install_apk_button"),
                   ) {
                     Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Install APK")
+                    Text(if (latestRelease.prerelease) "Test APK" else "Install APK")
                   }
                 },
               )
@@ -454,12 +462,13 @@ fun GitHubReleasesIntegrationCard(
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
                     Column(modifier = Modifier.weight(1f)) {
+                      val channelBadge = if (item.prerelease) " • Admin Pre-Release" else ""
                       Text(
-                        text = "${item.tagName} • Build ${item.versionCode}",
+                        text = "${item.tagName} • Build ${item.versionCode}$channelBadge",
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (item.prerelease) tokens.warningText else MaterialTheme.colorScheme.onSurface,
                       )
                       Text(
                         text = item.apkAsset?.name ?: "No APK attached",
