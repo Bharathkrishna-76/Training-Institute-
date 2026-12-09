@@ -1387,6 +1387,125 @@ test("Free Online Courses: Super Admin manages CRUD/block/deadline with HTTPS va
   await assertSucceeds(admin.collection("free_courses").doc("fc_1").delete());
 });
 
+test("Free Online Courses fallback under app_updates: Super Admin manages fc_* and free_courses_index; Students & Staff read only via get()", async () => {
+  const past = new Date(Date.now() - 5000);
+  const futureDeadline = Date.now() + 7 * 24 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("staff").doc(STAFF_DOC_ID).set({
+      fullName: "Prof. Arjun Kapoor",
+      email: STAFF_EMAIL,
+      department: "CS",
+      designation: "Lecturer",
+      active: true,
+      createdBy: SUPER_ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const admin = superAdminDb();
+  const staff = staffDb();
+  const alice = studentDb(ALICE_UID, ALICE_EMAIL, true);
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  const fallbackDocId = "fc_abcdef1234567890";
+  const coursePayload = {
+    versionCode: 1,
+    versionName: "Cloud",
+    releaseTitle: "Google Cloud Free Certificate",
+    releaseNotes: JSON.stringify({
+      t: "Google Cloud Free Certificate",
+      p: "Google",
+      c: "Cloud",
+      d: "Free hands-on cloud computing course.",
+      dl: futureDeadline,
+      ca: Date.now() - 5000,
+    }),
+    downloadUrl: "https://www.cloudskillsboost.google/course_templates/60",
+    mandatory: false,
+    active: true,
+    publishedByUid: SUPER_ADMIN_UID,
+    publishedByName: "Super Admin",
+    publishedAtMillis: Date.now() - 5000,
+    updatedAt: past,
+  };
+
+  const indexPayload = {
+    versionCode: 1,
+    versionName: "FREE_COURSES_INDEX",
+    releaseTitle: "Free Online Courses Index",
+    releaseNotes: fallbackDocId,
+    downloadUrl: "https://portal.local/free-courses-index",
+    mandatory: false,
+    active: true,
+    publishedByUid: SUPER_ADMIN_UID,
+    publishedByName: "Super Admin",
+    publishedAtMillis: Date.now() - 5000,
+    updatedAt: past,
+  };
+
+  // Super Admin writes fallback course doc + index doc
+  await assertSucceeds(admin.collection("app_updates").doc(fallbackDocId).set(coursePayload));
+  await assertSucceeds(admin.collection("app_updates").doc("free_courses_index").set(indexPayload));
+
+  // Unauthenticated cannot read
+  await assertFails(unauth.collection("app_updates").doc("free_courses_index").get());
+  await assertFails(unauth.collection("app_updates").doc(fallbackDocId).get());
+
+  // Staff & Student can read index and course doc via get() (but still cannot list app_updates)
+  await assertSucceeds(staff.collection("app_updates").doc("free_courses_index").get());
+  await assertSucceeds(staff.collection("app_updates").doc(fallbackDocId).get());
+  await assertSucceeds(alice.collection("app_updates").doc("free_courses_index").get());
+  await assertSucceeds(alice.collection("app_updates").doc(fallbackDocId).get());
+  await assertFails(staff.collection("app_updates").get());
+  await assertFails(alice.collection("app_updates").get());
+
+  // Staff & Student CANNOT modify or delete fallback docs
+  await assertFails(
+    staff.collection("app_updates").doc(fallbackDocId).set({
+      ...coursePayload,
+      mandatory: true,
+      active: false,
+      publishedByUid: STAFF_UID,
+    })
+  );
+  await assertFails(
+    alice.collection("app_updates").doc("free_courses_index").set({
+      ...indexPayload,
+      releaseNotes: "",
+      publishedByUid: ALICE_UID,
+    })
+  );
+  await assertFails(alice.collection("app_updates").doc(fallbackDocId).delete());
+
+  // Super Admin can block/update course + bump index versionCode + delete course
+  await assertSucceeds(
+    admin.collection("app_updates").doc(fallbackDocId).set({
+      ...coursePayload,
+      mandatory: true,
+      active: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    admin.collection("app_updates").doc("free_courses_index").set({
+      ...indexPayload,
+      versionCode: 2,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(admin.collection("app_updates").doc(fallbackDocId).delete());
+  await assertSucceeds(
+    admin.collection("app_updates").doc("free_courses_index").set({
+      ...indexPayload,
+      versionCode: 3,
+      releaseNotes: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
 
 
 

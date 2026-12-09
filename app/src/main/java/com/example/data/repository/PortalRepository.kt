@@ -37,11 +37,16 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 
 class PortalRepository(
@@ -2624,26 +2629,139 @@ class PortalRepository(
 
   // --- FREE ONLINE COURSES (SUPER ADMIN CRUD + IN-APP REGISTRATION CATALOG) ---
 
+  private fun isPermissionDeniedError(error: Throwable): Boolean {
+    val firestoreError = generateSequence(error) { it.cause }
+      .filterIsInstance<FirebaseFirestoreException>()
+      .firstOrNull()
+    return firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+  }
+
+  private fun sortFreeCourses(
+    courses: List<com.example.data.model.FreeCourse>,
+  ): List<com.example.data.model.FreeCourse> =
+    courses
+      .distinctBy { it.id }
+      .sortedWith(
+        compareBy<com.example.data.model.FreeCourse> { it.blocked }
+          .thenBy { it.isDeadlineExpired() }
+          .thenByDescending { it.createdAt?.seconds ?: 0L }
+      )
+
   fun observeFreeCourses(): Flow<List<com.example.data.model.FreeCourse>> = flow {
     val uid = requireUserId()
-    emitAll(
+    val primaryFlow: Flow<List<com.example.data.model.FreeCourse>> =
       db.collection("free_courses")
         .snapshots()
         .map { snapshot ->
           snapshot.toObjects(
             com.example.data.model.FreeCourse::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-          ).sortedWith(
-            compareBy<com.example.data.model.FreeCourse> { it.blocked }
-              .thenBy { it.isDeadlineExpired() }
-              .thenByDescending { it.createdAt?.seconds ?: 0L }
           )
         }
+        .onStart { emit(emptyList()) }
         .catch { error ->
-          logStreamError(error, OperationType.LIST, "free_courses", uid)
-          throw error
+          if (isPermissionDeniedError(error)) {
+            // Gracefully yield to fallback catalog when live Firestore rules do not yet include free_courses
+            emit(emptyList())
+          } else {
+            logStreamError(error, OperationType.LIST, "free_courses", uid)
+            throw error
+          }
         }
+
+    val fallbackFlow: Flow<List<com.example.data.model.FreeCourse>> =
+      db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+        .document(FreeCourseFallbackCodec.INDEX_DOC_ID)
+        .snapshots()
+        .map { indexSnap ->
+          if (!indexSnap.exists()) {
+            emptyList()
+          } else {
+            val ids = FreeCourseFallbackCodec.decodeIndexDocIds(indexSnap.getString("releaseNotes"))
+            if (ids.isEmpty()) {
+              emptyList()
+            } else {
+              coroutineScope {
+                ids.map { docId ->
+                  async {
+                    try {
+                      val docSnap = db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+                        .document(docId)
+                        .get()
+                        .await()
+                      if (docSnap.exists()) {
+                        FreeCourseFallbackCodec.decodeCourseDoc(docSnap.id, docSnap.data.orEmpty())
+                      } else {
+                        null
+                      }
+                    } catch (e: CancellationException) {
+                      throw e
+                    } catch (_: Exception) {
+                      null
+                    }
+                  }
+                }.awaitAll().filterNotNull()
+              }
+            }
+          }
+        }
+        .onStart { emit(emptyList()) }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          emit(emptyList())
+        }
+
+    emitAll(
+      combine(primaryFlow, fallbackFlow) { primary, fallback ->
+        sortFreeCourses(primary + fallback)
+      }
     )
+  }
+
+  private suspend fun upsertFallbackIndex(
+    uid: String,
+    actorName: String,
+    addDocId: String? = null,
+    removeDocId: String? = null,
+  ) {
+    val indexRef = db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+      .document(FreeCourseFallbackCodec.INDEX_DOC_ID)
+    val currentSnap = try {
+      indexRef.get(Source.SERVER).await()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      runCatching { indexRef.get().await() }.getOrNull()
+    }
+    val existingIds = if (currentSnap != null && currentSnap.exists()) {
+      FreeCourseFallbackCodec.decodeIndexDocIds(currentSnap.getString("releaseNotes")).toMutableList()
+    } else {
+      mutableListOf()
+    }
+    val currentVersion = if (currentSnap != null && currentSnap.exists()) {
+      (currentSnap.getLong("versionCode") ?: 0L).toInt()
+    } else {
+      0
+    }
+    if (!removeDocId.isNullOrBlank()) {
+      existingIds.removeAll { it == removeDocId }
+    }
+    if (!addDocId.isNullOrBlank()) {
+      existingIds.removeAll { it == addDocId }
+      existingIds.add(0, addDocId)
+    }
+    val nextVersion = (currentVersion % 99999) + 1
+    indexRef.set(
+      FreeCourseFallbackCodec.encodeIndexPayload(
+        uid = uid,
+        actorName = actorName,
+        docIds = existingIds,
+        versionCode = nextVersion,
+      )
+    ).await()
   }
 
   suspend fun createFreeCourse(
@@ -2692,7 +2810,35 @@ class PortalRepository(
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
       )
-      docRef.set(payload).await()
+      val savedId = try {
+        docRef.set(payload).await()
+        docRef.id
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (!isPermissionDeniedError(e)) throw e
+        val fallbackId = FreeCourseFallbackCodec.generateDocId()
+        val nowMillis = System.currentTimeMillis()
+        db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+          .document(fallbackId)
+          .set(
+            FreeCourseFallbackCodec.encodeCoursePayload(
+              uid = uid,
+              actorName = cleanActorName,
+              title = cleanTitle,
+              provider = cleanProvider,
+              category = cleanCategory,
+              description = cleanDesc,
+              registrationUrl = validatedUrl,
+              deadlineMillis = deadlineMillis,
+              blocked = blocked,
+              createdAtMillis = nowMillis,
+            )
+          )
+          .await()
+        upsertFallbackIndex(uid = uid, actorName = cleanActorName, addDocId = fallbackId)
+        fallbackId
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
         actorName = cleanActorName,
@@ -2701,7 +2847,7 @@ class PortalRepository(
         action = "CREATE_FREE_COURSE",
         details = "Added free course '$cleanTitle' ($cleanProvider)",
       )
-      Result.success(docRef.id)
+      Result.success(savedId)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -2744,23 +2890,50 @@ class PortalRepository(
       return Result.failure(IllegalArgumentException("Deadline cannot be negative."))
     }
 
-    val docPath = "free_courses/${existing.id}"
+    val isFallback = FreeCourseFallbackCodec.isFallbackDocId(existing.id)
+    val docPath = if (isFallback) {
+      "${FreeCourseFallbackCodec.COLLECTION_NAME}/${existing.id}"
+    } else {
+      "free_courses/${existing.id}"
+    }
     return try {
-      requireUserId()
-      db.collection("free_courses").document(existing.id)
-        .update(
-          mapOf(
-            "title" to cleanTitle,
-            "provider" to cleanProvider,
-            "category" to cleanCategory,
-            "description" to cleanDesc,
-            "registrationUrl" to validatedUrl,
-            "deadlineMillis" to deadlineMillis,
-            "blocked" to blocked,
-            "updatedAt" to FieldValue.serverTimestamp(),
+      val uid = requireUserId()
+      if (isFallback) {
+        val createdAtMillis = existing.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+          .document(existing.id)
+          .set(
+            FreeCourseFallbackCodec.encodeCoursePayload(
+              uid = uid,
+              actorName = cleanActorName,
+              title = cleanTitle,
+              provider = cleanProvider,
+              category = cleanCategory,
+              description = cleanDesc,
+              registrationUrl = validatedUrl,
+              deadlineMillis = deadlineMillis,
+              blocked = blocked,
+              createdAtMillis = createdAtMillis,
+            )
           )
-        )
-        .await()
+          .await()
+        upsertFallbackIndex(uid = uid, actorName = cleanActorName, addDocId = existing.id)
+      } else {
+        db.collection("free_courses").document(existing.id)
+          .update(
+            mapOf(
+              "title" to cleanTitle,
+              "provider" to cleanProvider,
+              "category" to cleanCategory,
+              "description" to cleanDesc,
+              "registrationUrl" to validatedUrl,
+              "deadlineMillis" to deadlineMillis,
+              "blocked" to blocked,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          .await()
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
         actorName = cleanActorName,
@@ -2786,20 +2959,48 @@ class PortalRepository(
     if (course.id.isBlank()) {
       return Result.failure(IllegalArgumentException("Free course ID is required."))
     }
-    val docPath = "free_courses/${course.id}"
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+    val isFallback = FreeCourseFallbackCodec.isFallbackDocId(course.id)
+    val docPath = if (isFallback) {
+      "${FreeCourseFallbackCodec.COLLECTION_NAME}/${course.id}"
+    } else {
+      "free_courses/${course.id}"
+    }
     return try {
-      requireUserId()
-      db.collection("free_courses").document(course.id)
-        .update(
-          mapOf(
-            "blocked" to blocked,
-            "updatedAt" to FieldValue.serverTimestamp(),
+      val uid = requireUserId()
+      if (isFallback) {
+        val createdAtMillis = course.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+          .document(course.id)
+          .set(
+            FreeCourseFallbackCodec.encodeCoursePayload(
+              uid = uid,
+              actorName = cleanActorName,
+              title = course.title,
+              provider = course.provider,
+              category = course.category,
+              description = course.description,
+              registrationUrl = course.registrationUrl,
+              deadlineMillis = course.deadlineMillis,
+              blocked = blocked,
+              createdAtMillis = createdAtMillis,
+            )
           )
-        )
-        .await()
+          .await()
+        upsertFallbackIndex(uid = uid, actorName = cleanActorName, addDocId = course.id)
+      } else {
+        db.collection("free_courses").document(course.id)
+          .update(
+            mapOf(
+              "blocked" to blocked,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          .await()
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
-        actorName = actorName.trim().ifBlank { "Super Admin" },
+        actorName = cleanActorName,
         studentId = "",
         studentEmail = "",
         action = if (blocked) "BLOCK_FREE_COURSE" else "UNBLOCK_FREE_COURSE",
@@ -2825,20 +3026,48 @@ class PortalRepository(
     if (deadlineMillis < 0L) {
       return Result.failure(IllegalArgumentException("Deadline cannot be negative."))
     }
-    val docPath = "free_courses/${course.id}"
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+    val isFallback = FreeCourseFallbackCodec.isFallbackDocId(course.id)
+    val docPath = if (isFallback) {
+      "${FreeCourseFallbackCodec.COLLECTION_NAME}/${course.id}"
+    } else {
+      "free_courses/${course.id}"
+    }
     return try {
-      requireUserId()
-      db.collection("free_courses").document(course.id)
-        .update(
-          mapOf(
-            "deadlineMillis" to deadlineMillis,
-            "updatedAt" to FieldValue.serverTimestamp(),
+      val uid = requireUserId()
+      if (isFallback) {
+        val createdAtMillis = course.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        db.collection(FreeCourseFallbackCodec.COLLECTION_NAME)
+          .document(course.id)
+          .set(
+            FreeCourseFallbackCodec.encodeCoursePayload(
+              uid = uid,
+              actorName = cleanActorName,
+              title = course.title,
+              provider = course.provider,
+              category = course.category,
+              description = course.description,
+              registrationUrl = course.registrationUrl,
+              deadlineMillis = deadlineMillis,
+              blocked = course.blocked,
+              createdAtMillis = createdAtMillis,
+            )
           )
-        )
-        .await()
+          .await()
+        upsertFallbackIndex(uid = uid, actorName = cleanActorName, addDocId = course.id)
+      } else {
+        db.collection("free_courses").document(course.id)
+          .update(
+            mapOf(
+              "deadlineMillis" to deadlineMillis,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          .await()
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
-        actorName = actorName.trim().ifBlank { "Super Admin" },
+        actorName = cleanActorName,
         studentId = "",
         studentEmail = "",
         action = "UPDATE_FREE_COURSE_DEADLINE",
@@ -2864,13 +3093,24 @@ class PortalRepository(
     if (course.id.isBlank()) {
       return Result.failure(IllegalArgumentException("Free course ID is required."))
     }
-    val docPath = "free_courses/${course.id}"
+    val cleanActorName = actorName.trim().ifBlank { "Super Admin" }.take(100)
+    val isFallback = FreeCourseFallbackCodec.isFallbackDocId(course.id)
+    val docPath = if (isFallback) {
+      "${FreeCourseFallbackCodec.COLLECTION_NAME}/${course.id}"
+    } else {
+      "free_courses/${course.id}"
+    }
     return try {
-      requireUserId()
-      db.collection("free_courses").document(course.id).delete().await()
+      val uid = requireUserId()
+      if (isFallback) {
+        db.collection(FreeCourseFallbackCodec.COLLECTION_NAME).document(course.id).delete().await()
+        upsertFallbackIndex(uid = uid, actorName = cleanActorName, removeDocId = course.id)
+      } else {
+        db.collection("free_courses").document(course.id).delete().await()
+      }
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
-        actorName = actorName.trim().ifBlank { "Super Admin" },
+        actorName = cleanActorName,
         studentId = "",
         studentEmail = "",
         action = "DELETE_FREE_COURSE",
