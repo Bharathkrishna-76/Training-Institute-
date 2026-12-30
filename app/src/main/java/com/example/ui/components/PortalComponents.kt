@@ -14,6 +14,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -25,8 +26,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -38,6 +41,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,15 +68,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -81,8 +89,11 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -95,8 +106,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,12 +118,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.UserRole
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -123,6 +141,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -143,6 +163,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.model.Course
 import com.example.data.model.CourseMaterial
 import com.example.data.model.MaterialFileType
@@ -161,11 +182,15 @@ import com.example.ui.theme.DarkCategoryEmerald
 import com.example.ui.theme.DarkCategoryRose
 import com.example.ui.theme.DarkCategoryViolet
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
 import com.example.ui.theme.NunitoFontFamily
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlayfairDisplayFontFamily
+import com.example.ui.theme.ReaderComfortMode
+import com.example.ui.theme.ThemePreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -239,10 +264,65 @@ fun AuroraBackground(
   modifier: Modifier = Modifier,
   content: @Composable BoxScope.() -> Unit,
 ) {
+  val tokens = LocalPortalGlassTokens.current
+  val designConfig = com.example.ui.theme.LocalPortalDesignConfig.current
   Box(
     modifier = modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background),
+      .drawBehind {
+        when (designConfig.backgroundStyle) {
+          com.example.ui.theme.PortalBackgroundStyle.SOLID -> {
+            drawRect(color = tokens.auroraStart)
+          }
+          com.example.ui.theme.PortalBackgroundStyle.SOFT_TINT -> {
+            drawRect(
+              brush = Brush.verticalGradient(
+                colors = listOf(tokens.auroraStart, tokens.auroraMid, tokens.auroraEnd),
+              )
+            )
+          }
+          com.example.ui.theme.PortalBackgroundStyle.GRADIENT_MESH -> {
+            drawRect(
+              brush = Brush.verticalGradient(
+                colors = listOf(tokens.auroraStart, tokens.auroraMid, tokens.auroraEnd),
+              )
+            )
+            if (tokens.orbPrimary != Color.Transparent) {
+              drawCircle(
+                brush = Brush.radialGradient(
+                  colors = listOf(tokens.orbPrimary, Color.Transparent),
+                  center = Offset(size.width * 0.12f, size.height * 0.08f),
+                  radius = size.maxDimension * 0.48f,
+                ),
+                radius = size.maxDimension * 0.48f,
+                center = Offset(size.width * 0.12f, size.height * 0.08f),
+              )
+            }
+            if (tokens.orbSecondary != Color.Transparent) {
+              drawCircle(
+                brush = Brush.radialGradient(
+                  colors = listOf(tokens.orbSecondary, Color.Transparent),
+                  center = Offset(size.width * 0.90f, size.height * 0.28f),
+                  radius = size.maxDimension * 0.42f,
+                ),
+                radius = size.maxDimension * 0.42f,
+                center = Offset(size.width * 0.90f, size.height * 0.28f),
+              )
+            }
+            if (tokens.orbTertiary != Color.Transparent) {
+              drawCircle(
+                brush = Brush.radialGradient(
+                  colors = listOf(tokens.orbTertiary, Color.Transparent),
+                  center = Offset(size.width * 0.22f, size.height * 0.88f),
+                  radius = size.maxDimension * 0.40f,
+                ),
+                radius = size.maxDimension * 0.40f,
+                center = Offset(size.width * 0.22f, size.height * 0.88f),
+              )
+            }
+          }
+        }
+      },
   ) {
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
       content()
@@ -821,10 +901,58 @@ fun isAndroidEmulator(): Boolean {
     hardware.contains("vsoc")
 }
 
+/**
+ * Fail-closed screenshot & screen-recording permission local:
+ * `false` everywhere (Launch, Login, Staff, Students, Exams, Document Viewers)
+ * and `true` ONLY for an authenticated Super Admin session.
+ */
+val LocalScreenshotsAllowed = staticCompositionLocalOf { false }
+
+fun isScreenshotsAllowedForRole(role: UserRole?): Boolean =
+  role == UserRole.SUPER_ADMIN
+
+@Composable
+fun currentDialogSecurePolicy(): SecureFlagPolicy =
+  if (LocalScreenshotsAllowed.current) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn
+
+fun applyWindowScreenshotPolicy(
+  window: android.view.Window?,
+  allowScreenshots: Boolean,
+) {
+  if (window == null) return
+  if (allowScreenshots) {
+    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  } else {
+    window.setFlags(
+      WindowManager.LayoutParams.FLAG_SECURE,
+      WindowManager.LayoutParams.FLAG_SECURE,
+    )
+  }
+  runCatching {
+    val decorView = window.peekDecorView()
+    if (decorView != null && decorView.isAttachedToWindow) {
+      window.windowManager?.updateViewLayout(decorView, window.attributes)
+    }
+  }
+}
+
+fun applyActivityScreenshotPolicy(
+  activity: android.app.Activity,
+  allowScreenshots: Boolean,
+) {
+  applyWindowScreenshotPolicy(activity.window, allowScreenshots)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    runCatching {
+      activity.setRecentsScreenshotEnabled(allowScreenshots)
+    }
+  }
+}
+
 @Composable
 fun SecureDialogWindowFlag() {
   val view = LocalView.current
-  DisposableEffect(view) {
+  val allowScreenshots = LocalScreenshotsAllowed.current
+  DisposableEffect(view, allowScreenshots) {
     var dialogWindow: android.view.Window? = null
     var parent: android.view.ViewParent? = view.parent
     while (parent != null) {
@@ -834,12 +962,33 @@ fun SecureDialogWindowFlag() {
       }
       parent = parent.parent
     }
-    dialogWindow?.setFlags(
-      WindowManager.LayoutParams.FLAG_SECURE,
-      WindowManager.LayoutParams.FLAG_SECURE,
-    )
+    applyWindowScreenshotPolicy(dialogWindow, allowScreenshots)
     onDispose {}
   }
+}
+
+private fun comfortColorFilterFor(mode: ReaderComfortMode): ColorFilter? = when (mode) {
+  ReaderComfortMode.DAYLIGHT -> null
+  ReaderComfortMode.WARM_SEPIA -> ColorFilter.colorMatrix(
+    ColorMatrix(
+      floatArrayOf(
+        0.96f, 0.04f, 0.00f, 0f, 10f,
+        0.02f, 0.90f, 0.02f, 0f, 4f,
+        0.00f, 0.04f, 0.74f, 0f, -8f,
+        0.00f, 0.00f, 0.00f, 1f, 0f,
+      )
+    )
+  )
+  ReaderComfortMode.NIGHT_EYECARE -> ColorFilter.colorMatrix(
+    ColorMatrix(
+      floatArrayOf(
+        -0.88f, 0f, 0f, 0f, 232f,
+        0f, -0.88f, 0f, 0f, 228f,
+        0f, 0f, -0.82f, 0f, 214f,
+        0f, 0f, 0f, 1f, 0f,
+      )
+    )
+  )
 }
 
 @Composable
@@ -848,10 +997,47 @@ fun PdfViewerDialog(
   pdfFile: File,
   onDismiss: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val designConfig = LocalPortalDesignConfig.current
+  val coroutineScope = rememberCoroutineScope()
+  val bookmarkKey = remember(material.id, material.driveFileId, material.fileName) {
+    material.id.ifBlank { material.driveFileId.ifBlank { material.fileName } }
+  }
+
   var pageCount by remember(pdfFile) { mutableIntStateOf(0) }
   var renderError by remember(pdfFile) { mutableStateOf<String?>(null) }
   var zoomScale by remember(pdfFile) { mutableFloatStateOf(1f) }
+  var chromeVisible by remember(pdfFile) { mutableStateOf(!designConfig.readerAutoHideChrome) }
+  var comfortMode by remember(pdfFile) { mutableStateOf(designConfig.readerComfortMode) }
+  var bookmarkedPage by remember(bookmarkKey) {
+    mutableIntStateOf(ThemePreferences.loadDocumentBookmarkPage(context, bookmarkKey))
+  }
   val renderMutex = remember(pdfFile) { Mutex() }
+  val lazyListState = rememberLazyListState()
+
+  val animatedZoomDisplay by animateFloatAsState(
+    targetValue = zoomScale,
+    animationSpec = spring(
+      dampingRatio = Spring.DampingRatioNoBouncy,
+      stiffness = if (designConfig.animationsEnabled) Spring.StiffnessMediumLow else Spring.StiffnessHigh,
+    ),
+    label = "pdf_zoom_spring",
+  )
+
+  val currentPageIndex by remember {
+    derivedStateOf { lazyListState.firstVisibleItemIndex }
+  }
+  val readingProgress by remember(pageCount) {
+    derivedStateOf {
+      if (pageCount <= 0) 0f
+      else ((lazyListState.firstVisibleItemIndex + 1).toFloat() / pageCount.toFloat()).coerceIn(0f, 1f)
+    }
+  }
+  val animatedProgress by animateFloatAsState(
+    targetValue = readingProgress,
+    animationSpec = tween(durationMillis = if (designConfig.animationsEnabled) 220 else 0),
+    label = "pdf_reading_progress",
+  )
 
   val renderTier = when {
     zoomScale <= 1.25f -> 1
@@ -889,168 +1075,323 @@ fun PdfViewerDialog(
     }
   }
 
+  val readerBackdropColor = when (comfortMode) {
+    ReaderComfortMode.DAYLIGHT -> Color(0xFF111827)
+    ReaderComfortMode.WARM_SEPIA -> Color(0xFF2B2118)
+    ReaderComfortMode.NIGHT_EYECARE -> Color(0xFF090D16)
+  }
+  val comfortFilter = remember(comfortMode) { comfortColorFilterFor(comfortMode) }
+
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
       decorFitsSystemWindows = false,
+      securePolicy = currentDialogSecurePolicy(),
     ),
   ) {
     SecureDialogWindowFlag()
     val tokens = LocalPortalGlassTokens.current
     Surface(
       modifier = Modifier.fillMaxSize(),
-      color = MaterialTheme.colorScheme.background,
+      color = readerBackdropColor,
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
           .windowInsetsPadding(WindowInsets.safeDrawing),
       ) {
-        // Full-Screen Close Tab & Zoom Control Header
-        Surface(
-          color = tokens.glassSurfaceElevated,
-          border = BorderStroke(1.dp, tokens.glassBorder),
-          modifier = Modifier.fillMaxWidth(),
+        // Collapsible Full-Screen Header with smooth animation
+        AnimatedVisibility(
+          visible = chromeVisible,
+          enter = expandVertically(tween(if (designConfig.animationsEnabled) 220 else 0)) + fadeIn(),
+          exit = shrinkVertically(tween(if (designConfig.animationsEnabled) 180 else 0)) + fadeOut(),
         ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+          Surface(
+            color = tokens.glassSurfaceElevated,
+            border = BorderStroke(1.dp, tokens.glassBorder),
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Surface(
-                onClick = onDismiss,
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .bounceClick()
-                  .testTag("pdf_close_button"),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close PDF viewer",
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Close",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                  )
-                }
-              }
-
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = material.title,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = if (pageCount > 0) {
-                    "$pageCount pages • View-Only Protected (No Share/Screenshot)"
-                  } else {
-                    "${material.fileName} • View-Only Protected (No Share/Screenshot)"
-                  },
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-
-            // Zoom Bar
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = "Pinch or tap +/- to zoom",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
               Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Surface(
-                  onClick = { zoomScale = (zoomScale - 0.25f).coerceIn(0.75f, 3.5f) },
-                  enabled = zoomScale > 0.75f,
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  onClick = onDismiss,
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  shape = RoundedCornerShape(50),
                   modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("pdf_zoom_out_button"),
+                    .bounceClick()
+                    .testTag("pdf_close_button"),
                 ) {
-                  Icon(
-                    imageVector = Icons.Filled.Remove,
-                    contentDescription = "Zoom out PDF",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(8.dp).size(18.dp),
-                  )
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Close,
+                      contentDescription = "Close PDF viewer",
+                      tint = MaterialTheme.colorScheme.onErrorContainer,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Close",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                  }
                 }
-                Surface(
-                  onClick = { zoomScale = 1f },
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("pdf_zoom_reset_button"),
-                ) {
+
+                Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = "${(zoomScale * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = material.title,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  val screenshotsAllowed = LocalScreenshotsAllowed.current
+                  val protectionSuffix = if (screenshotsAllowed) {
+                    "View-Only (Super Admin)"
+                  } else {
+                    "Protected (No Share/Screenshot)"
+                  }
+                  Text(
+                    text = if (pageCount > 0) {
+                      "Pg ${currentPageIndex + 1}/$pageCount • $protectionSuffix"
+                    } else {
+                      "${material.fileName} • $protectionSuffix"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
-                Surface(
-                  onClick = { zoomScale = (zoomScale + 0.25f).coerceIn(0.75f, 3.5f) },
-                  enabled = zoomScale < 3.5f,
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.secondaryContainer,
+
+                // Bookmark current page button
+                IconButton(
+                  onClick = {
+                    if (bookmarkedPage == currentPageIndex) {
+                      ThemePreferences.clearDocumentBookmark(context, bookmarkKey)
+                      bookmarkedPage = -1
+                    } else {
+                      ThemePreferences.saveDocumentBookmarkPage(context, bookmarkKey, currentPageIndex)
+                      bookmarkedPage = currentPageIndex
+                    }
+                  },
                   modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("pdf_zoom_in_button"),
+                    .bounceClick()
+                    .testTag("pdf_bookmark_button"),
                 ) {
                   Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Zoom in PDF",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(8.dp).size(18.dp),
+                    imageVector = if (bookmarkedPage == currentPageIndex) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                    contentDescription = if (bookmarkedPage == currentPageIndex) "Remove bookmark on page ${currentPageIndex + 1}" else "Bookmark page ${currentPageIndex + 1}",
+                    tint = if (bookmarkedPage == currentPageIndex) tokens.amberAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                }
+
+                // Eye-Care Comfort Mode cycler
+                Surface(
+                  onClick = {
+                    comfortMode = when (comfortMode) {
+                      ReaderComfortMode.DAYLIGHT -> ReaderComfortMode.WARM_SEPIA
+                      ReaderComfortMode.WARM_SEPIA -> ReaderComfortMode.NIGHT_EYECARE
+                      ReaderComfortMode.NIGHT_EYECARE -> ReaderComfortMode.DAYLIGHT
+                    }
+                  },
+                  shape = RoundedCornerShape(designConfig.corners.smallDp),
+                  color = tokens.primaryAccentBg,
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .bounceClick()
+                    .testTag("pdf_comfort_mode_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = when (comfortMode) {
+                        ReaderComfortMode.DAYLIGHT -> Icons.Filled.LightMode
+                        ReaderComfortMode.WARM_SEPIA -> Icons.Filled.MenuBook
+                        ReaderComfortMode.NIGHT_EYECARE -> Icons.Filled.DarkMode
+                      },
+                      contentDescription = "Reading mode: ${comfortMode.label}",
+                      tint = tokens.primaryAccent,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = comfortMode.shortLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = tokens.primaryAccent,
+                    )
+                  }
+                }
+              }
+
+              // Zoom Bar + Resume Bookmark Chip
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                if (bookmarkedPage in 0 until pageCount && bookmarkedPage != currentPageIndex) {
+                  Surface(
+                    onClick = {
+                      coroutineScope.launch {
+                        lazyListState.animateScrollToItem(bookmarkedPage)
+                      }
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = tokens.amberBg,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick()
+                      .testTag("pdf_resume_bookmark_chip"),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        Icons.Filled.Bookmark,
+                        contentDescription = null,
+                        tint = tokens.amberAccent,
+                        modifier = Modifier.size(14.dp),
+                      )
+                      Text(
+                        text = "Jump Pg ${bookmarkedPage + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.amberAccent,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                  Spacer(Modifier.weight(1f))
+                } else {
+                  Text(
+                    text = "Tap page to hide bars • Double-tap to zoom",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Surface(
+                    onClick = { zoomScale = (zoomScale - 0.25f).coerceIn(0.75f, 3.5f) },
+                    enabled = zoomScale > 0.75f,
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick(enabled = zoomScale > 0.75f)
+                      .testTag("pdf_zoom_out_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Remove,
+                      contentDescription = "Zoom out PDF",
+                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(8.dp).size(18.dp),
+                    )
+                  }
+                  Surface(
+                    onClick = { zoomScale = 1f },
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick()
+                      .testTag("pdf_zoom_reset_button"),
+                  ) {
+                    AnimatedContent(
+                      targetState = "${(zoomScale * 100).roundToInt()}%",
+                      transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                      label = "pdf_zoom_readout",
+                    ) { label ->
+                      Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                      )
+                    }
+                  }
+                  Surface(
+                    onClick = { zoomScale = (zoomScale + 0.25f).coerceIn(0.75f, 3.5f) },
+                    enabled = zoomScale < 3.5f,
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick(enabled = zoomScale < 3.5f)
+                      .testTag("pdf_zoom_in_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Add,
+                      contentDescription = "Zoom in PDF",
+                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(8.dp).size(18.dp),
+                    )
+                  }
                 }
               }
             }
           }
         }
 
+        // Always-visible sleek reading progress indicator
+        if (pageCount > 0) {
+          LinearProgressIndicator(
+            progress = { animatedProgress },
+            color = tokens.primaryAccent,
+            trackColor = Color.White.copy(alpha = 0.16f),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(3.dp)
+              .testTag("pdf_reading_progress_bar"),
+          )
+        }
+
         BoxWithConstraints(
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .background(Color(0xFF111827))
+            .background(readerBackdropColor)
+            .pointerInput(Unit) {
+              detectTapGestures(
+                onTap = { chromeVisible = !chromeVisible },
+                onDoubleTap = {
+                  zoomScale = when {
+                    zoomScale < 1.5f -> 1.75f
+                    zoomScale < 2.25f -> 2.5f
+                    else -> 1f
+                  }
+                },
+              )
+            }
             .pointerInput(Unit) {
               awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
@@ -1092,8 +1433,9 @@ fun PdfViewerDialog(
                   .fillMaxSize()
                   .horizontalScroll(horizontalScroll, enabled = zoomScale > 1.02f),
               ) {
-                val targetWidth = (viewportWidth * zoomScale).coerceAtLeast(viewportWidth)
+                val targetWidth = (viewportWidth * animatedZoomDisplay).coerceAtLeast(viewportWidth)
                 LazyColumn(
+                  state = lazyListState,
                   modifier = Modifier
                     .width(targetWidth)
                     .testTag("pdf_scroll_pages_list"),
@@ -1111,9 +1453,126 @@ fun PdfViewerDialog(
                       renderMutex = renderMutex,
                       pageCache = pageCache,
                       renderTier = renderTier,
+                      colorFilter = comfortFilter,
+                      isBookmarked = bookmarkedPage == pageIndex,
                     )
                   }
                 }
+              }
+
+              // Floating restore-controls pill when in Focus Reading Mode
+              if (!chromeVisible) {
+                Surface(
+                  onClick = { chromeVisible = true },
+                  color = tokens.glassSurfaceElevated.copy(alpha = 0.92f),
+                  shape = RoundedCornerShape(50),
+                  border = BorderStroke(1.dp, tokens.glassBorder),
+                  modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(14.dp)
+                    .minimumInteractiveComponentSize()
+                    .bounceClick()
+                    .testTag("pdf_restore_controls_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    Icon(
+                      Icons.Filled.FullscreenExit,
+                      contentDescription = "Show reader controls",
+                      tint = tokens.primaryAccent,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = "${currentPageIndex + 1}/$pageCount",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Animated Bottom Page Navigator & Scrubber Bar
+        AnimatedVisibility(
+          visible = chromeVisible && pageCount > 1,
+          enter = expandVertically(tween(if (designConfig.animationsEnabled) 200 else 0)) + fadeIn(),
+          exit = shrinkVertically(tween(if (designConfig.animationsEnabled) 180 else 0)) + fadeOut(),
+        ) {
+          Surface(
+            color = tokens.glassSurfaceElevated,
+            border = BorderStroke(1.dp, tokens.glassBorder),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("pdf_page_navigator_bar"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              IconButton(
+                onClick = {
+                  if (currentPageIndex > 0) {
+                    coroutineScope.launch { lazyListState.animateScrollToItem(currentPageIndex - 1) }
+                  }
+                },
+                enabled = currentPageIndex > 0,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("pdf_prev_page_button"),
+              ) {
+                Icon(
+                  Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                  contentDescription = "Previous page",
+                )
+              }
+              Slider(
+                value = currentPageIndex.toFloat(),
+                onValueChange = { target ->
+                  val idx = target.roundToInt().coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                  coroutineScope.launch { lazyListState.scrollToItem(idx) }
+                },
+                valueRange = 0f..(pageCount - 1).coerceAtLeast(1).toFloat(),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("pdf_page_slider"),
+              )
+              IconButton(
+                onClick = {
+                  if (currentPageIndex < pageCount - 1) {
+                    coroutineScope.launch { lazyListState.animateScrollToItem(currentPageIndex + 1) }
+                  }
+                },
+                enabled = currentPageIndex < pageCount - 1,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("pdf_next_page_button"),
+              ) {
+                Icon(
+                  Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                  contentDescription = "Next page",
+                )
+              }
+              AnimatedContent(
+                targetState = "${currentPageIndex + 1}/$pageCount",
+                transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(100)) },
+                label = "pdf_footer_page_count",
+              ) { text ->
+                Text(
+                  text = text,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = tokens.primaryAccent,
+                  modifier = Modifier.padding(end = 4.dp),
+                )
               }
             }
           }
@@ -1131,6 +1590,8 @@ private fun PdfScrollPageCard(
   renderMutex: Mutex,
   pageCache: LruCache<Int, Bitmap>,
   renderTier: Int,
+  colorFilter: ColorFilter? = null,
+  isBookmarked: Boolean = false,
 ) {
   var bitmap by remember(pageIndex, renderTier) {
     mutableStateOf(pageCache.get(pageIndex))
@@ -1189,16 +1650,30 @@ private fun PdfScrollPageCard(
         Image(
           bitmap = currentBmp.asImageBitmap(),
           contentDescription = "PDF page ${pageIndex + 1}",
+          colorFilter = colorFilter,
           modifier = Modifier.fillMaxWidth(),
           contentScale = ContentScale.FillWidth,
         )
       }
     }
-    Text(
-      text = "Page ${pageIndex + 1} of $pageCount",
-      style = MaterialTheme.typography.labelSmall,
-      color = Color.White.copy(alpha = 0.78f),
-    )
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      if (isBookmarked) {
+        Icon(
+          imageVector = Icons.Filled.Bookmark,
+          contentDescription = "Bookmarked page",
+          tint = Color(0xFFFBBF24),
+          modifier = Modifier.size(13.dp),
+        )
+      }
+      Text(
+        text = if (isBookmarked) "Page ${pageIndex + 1} of $pageCount • Bookmarked" else "Page ${pageIndex + 1} of $pageCount",
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White.copy(alpha = 0.80f),
+      )
+    }
   }
 }
 
@@ -1246,8 +1721,11 @@ fun InAppDocumentPreviewDialog(
   previewUrl: String,
   onDismiss: () -> Unit,
 ) {
+  val designConfig = LocalPortalDesignConfig.current
   var isLoading by remember { mutableStateOf(true) }
   var zoomPercent by remember { mutableIntStateOf(100) }
+  var chromeVisible by remember { mutableStateOf(!designConfig.readerAutoHideChrome) }
+  var comfortMode by remember { mutableStateOf(designConfig.readerComfortMode) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
   Dialog(
@@ -1255,6 +1733,7 @@ fun InAppDocumentPreviewDialog(
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
       decorFitsSystemWindows = false,
+      securePolicy = currentDialogSecurePolicy(),
     ),
   ) {
     SecureDialogWindowFlag()
@@ -1268,149 +1747,230 @@ fun InAppDocumentPreviewDialog(
           .fillMaxSize()
           .windowInsetsPadding(WindowInsets.safeDrawing),
       ) {
-        Surface(
-          color = tokens.glassSurfaceElevated,
-          border = BorderStroke(1.dp, tokens.glassBorder),
-          modifier = Modifier.fillMaxWidth(),
+        AnimatedVisibility(
+          visible = chromeVisible,
+          enter = expandVertically(tween(if (designConfig.animationsEnabled) 220 else 0)) + fadeIn(),
+          exit = shrinkVertically(tween(if (designConfig.animationsEnabled) 180 else 0)) + fadeOut(),
         ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+          Surface(
+            color = tokens.glassSurfaceElevated,
+            border = BorderStroke(1.dp, tokens.glassBorder),
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Surface(
-                onClick = onDismiss,
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .bounceClick()
-                  .testTag("doc_close_button"),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close document viewer",
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Close",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                  )
-                }
-              }
-
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = material.title,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = "${material.fileType} View-Only Protected (No Share/Download/Screenshot)",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = "Pinch or tap +/- to zoom",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
               Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Surface(
+                  onClick = onDismiss,
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  shape = RoundedCornerShape(50),
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .bounceClick()
+                    .testTag("doc_close_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Close,
+                      contentDescription = "Close document viewer",
+                      tint = MaterialTheme.colorScheme.onErrorContainer,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Close",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                  }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = material.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  val screenshotsAllowed = LocalScreenshotsAllowed.current
+                  Text(
+                    text = if (screenshotsAllowed) {
+                      "${material.fileType} View-Only (Super Admin)"
+                    } else {
+                      "${material.fileType} Protected (No Share/Download/Screenshot)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                IconButton(
+                  onClick = {
+                    isLoading = true
+                    webViewRef?.reload()
+                  },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("doc_refresh_button"),
+                ) {
+                  Icon(Icons.Filled.Refresh, contentDescription = "Reload document")
+                }
+
+                IconButton(
+                  onClick = { chromeVisible = false },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("doc_focus_mode_button"),
+                ) {
+                  Icon(Icons.Filled.Fullscreen, contentDescription = "Hide viewer controls")
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Surface(
                   onClick = {
-                    zoomPercent = (zoomPercent - 25).coerceIn(75, 250)
-                    webViewRef?.zoomOut()
-                    webViewRef?.settings?.textZoom = zoomPercent
+                    comfortMode = when (comfortMode) {
+                      ReaderComfortMode.DAYLIGHT -> ReaderComfortMode.WARM_SEPIA
+                      ReaderComfortMode.WARM_SEPIA -> ReaderComfortMode.NIGHT_EYECARE
+                      ReaderComfortMode.NIGHT_EYECARE -> ReaderComfortMode.DAYLIGHT
+                    }
                   },
-                  enabled = zoomPercent > 75,
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  shape = RoundedCornerShape(designConfig.corners.smallDp),
+                  color = tokens.primaryAccentBg,
                   modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("doc_zoom_out_button"),
+                    .bounceClick()
+                    .testTag("doc_comfort_mode_button"),
                 ) {
-                  Icon(
-                    imageVector = Icons.Filled.Remove,
-                    contentDescription = "Zoom out document",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(8.dp).size(18.dp),
-                  )
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = when (comfortMode) {
+                        ReaderComfortMode.DAYLIGHT -> Icons.Filled.LightMode
+                        ReaderComfortMode.WARM_SEPIA -> Icons.Filled.MenuBook
+                        ReaderComfortMode.NIGHT_EYECARE -> Icons.Filled.DarkMode
+                      },
+                      contentDescription = "Reading mode: ${comfortMode.label}",
+                      tint = tokens.primaryAccent,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = comfortMode.shortLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = tokens.primaryAccent,
+                    )
+                  }
                 }
-                Surface(
-                  onClick = {
-                    zoomPercent = 100
-                    webViewRef?.setInitialScale(100)
-                    webViewRef?.settings?.textZoom = 100
-                  },
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("doc_zoom_reset_button"),
+
+                Spacer(Modifier.weight(1f))
+
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                  Text(
-                    text = "$zoomPercent%",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                  )
-                }
-                Surface(
-                  onClick = {
-                    zoomPercent = (zoomPercent + 25).coerceIn(75, 250)
-                    webViewRef?.zoomIn()
-                    webViewRef?.settings?.textZoom = zoomPercent
-                  },
-                  enabled = zoomPercent < 250,
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.secondaryContainer,
-                  modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("doc_zoom_in_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Zoom in document",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(8.dp).size(18.dp),
-                  )
+                  Surface(
+                    onClick = {
+                      zoomPercent = (zoomPercent - 25).coerceIn(75, 250)
+                      webViewRef?.zoomOut()
+                      webViewRef?.settings?.textZoom = zoomPercent
+                    },
+                    enabled = zoomPercent > 75,
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick(enabled = zoomPercent > 75)
+                      .testTag("doc_zoom_out_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Remove,
+                      contentDescription = "Zoom out document",
+                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(8.dp).size(18.dp),
+                    )
+                  }
+                  Surface(
+                    onClick = {
+                      zoomPercent = 100
+                      webViewRef?.setInitialScale(100)
+                      webViewRef?.settings?.textZoom = 100
+                    },
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick()
+                      .testTag("doc_zoom_reset_button"),
+                  ) {
+                    AnimatedContent(
+                      targetState = "$zoomPercent%",
+                      transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                      label = "doc_zoom_readout",
+                    ) { label ->
+                      Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                      )
+                    }
+                  }
+                  Surface(
+                    onClick = {
+                      zoomPercent = (zoomPercent + 25).coerceIn(75, 250)
+                      webViewRef?.zoomIn()
+                      webViewRef?.settings?.textZoom = zoomPercent
+                    },
+                    enabled = zoomPercent < 250,
+                    shape = RoundedCornerShape(designConfig.corners.smallDp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .bounceClick(enabled = zoomPercent < 250)
+                      .testTag("doc_zoom_in_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Add,
+                      contentDescription = "Zoom in document",
+                      tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(8.dp).size(18.dp),
+                    )
+                  }
                 }
               }
             }
           }
+        }
+
+        if (isLoading) {
+          LinearProgressIndicator(
+            color = tokens.primaryAccent,
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+          )
         }
 
         val safePreviewUrl = remember(previewUrl) {
@@ -1501,6 +2061,51 @@ fun InAppDocumentPreviewDialog(
               },
               modifier = Modifier.fillMaxSize(),
             )
+            // Non-blocking eye-care tint overlay (passes touches directly to WebView)
+            val tintOverlay = when (comfortMode) {
+              ReaderComfortMode.DAYLIGHT -> Color.Transparent
+              ReaderComfortMode.WARM_SEPIA -> Color(0x28D97706)
+              ReaderComfortMode.NIGHT_EYECARE -> Color(0x380F172A)
+            }
+            if (tintOverlay != Color.Transparent) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .background(tintOverlay),
+              )
+            }
+            if (!chromeVisible) {
+              Surface(
+                onClick = { chromeVisible = true },
+                color = tokens.glassSurfaceElevated.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, tokens.glassBorder),
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(14.dp)
+                  .minimumInteractiveComponentSize()
+                  .bounceClick()
+                  .testTag("doc_restore_controls_button"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Icon(
+                    Icons.Filled.FullscreenExit,
+                    contentDescription = "Show document controls",
+                    tint = tokens.primaryAccent,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = "Controls",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
             if (isLoading) {
               CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }

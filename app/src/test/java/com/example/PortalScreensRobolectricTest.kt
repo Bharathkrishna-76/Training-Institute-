@@ -119,13 +119,35 @@ class PortalScreensRobolectricTest {
   }
 
   @Test
-  fun `main activity enforces FLAG_SECURE across all areas`() {
+  fun `main activity enforces FLAG_SECURE by default and allows screenshots only for Super Admin`() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
     val activity = controller.get()
-    val flags = activity.window.attributes.flags
+
+    // Fail-closed on launch (unauthenticated / loading)
+    val initialFlags = activity.window.attributes.flags
     assertTrue(
-      "MainActivity must always enforce FLAG_SECURE to prevent screenshots",
-      (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+      "MainActivity must enforce FLAG_SECURE by default before Super Admin sign-in",
+      (initialFlags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+    )
+
+    // Role check: ONLY Super Admin is allowed screenshots
+    assertTrue(com.example.ui.components.isScreenshotsAllowedForRole(UserRole.SUPER_ADMIN))
+    assertFalse(com.example.ui.components.isScreenshotsAllowedForRole(UserRole.STAFF))
+    assertFalse(com.example.ui.components.isScreenshotsAllowedForRole(UserRole.STUDENT))
+    assertFalse(com.example.ui.components.isScreenshotsAllowedForRole(null))
+
+    // Super Admin clears FLAG_SECURE and enables recents/screenshots
+    com.example.ui.components.applyActivityScreenshotPolicy(activity, allowScreenshots = true)
+    assertEquals(
+      0,
+      activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+    )
+
+    // Staff / Student / Sign-out immediately re-enforces FLAG_SECURE and blocks recents screenshot
+    com.example.ui.components.applyActivityScreenshotPolicy(activity, allowScreenshots = false)
+    assertTrue(
+      "FLAG_SECURE must be re-applied when leaving Super Admin session",
+      (activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
     )
     assertTrue(activity.applicationContext.packageName.isNotEmpty())
     controller.pause().stop().destroy()

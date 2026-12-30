@@ -114,37 +114,58 @@ fun StylishIconBadge(
 fun GradientHeroBannerCard(
   accentColor: Color,
   modifier: Modifier = Modifier,
-  shape: Shape = RoundedCornerShape(16.dp),
+  shape: Shape? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  val containerColor = if (tokens.isDark) {
-    lerp(accentColor, Color(0xFF1D1F38), 0.58f)
+  val designConfig = com.example.ui.theme.LocalPortalDesignConfig.current
+  val resolvedShape = shape ?: RoundedCornerShape(designConfig.corners.largeDp)
+  val startColor = if (tokens.isDark) {
+    lerp(accentColor, Color(0xFF1B1F3B), 0.50f)
   } else {
     accentColor
+  }
+  val endColor = if (tokens.isDark) {
+    lerp(designConfig.palette.darkSecondaryColor, Color(0xFF111827), 0.62f)
+  } else {
+    lerp(accentColor, designConfig.palette.secondaryColor, 0.42f)
+  }
+  val bgBrush = if (designConfig.designStyle == com.example.ui.theme.PortalDesignStyle.MODERN_FLAT) {
+    Brush.linearGradient(listOf(startColor, startColor))
+  } else {
+    Brush.linearGradient(listOf(startColor, endColor))
+  }
+  val elevation = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> 6.dp
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> 4.dp
+    else -> 0.dp
   }
 
   Surface(
     modifier = modifier.fillMaxWidth(),
-    shape = shape,
-    color = containerColor,
+    shape = resolvedShape,
+    color = Color.Transparent,
     contentColor = Color.White,
-    shadowElevation = 0.dp,
-    border = if (tokens.isDark) {
-      BorderStroke(1.dp, accentColor.copy(alpha = 0.30f))
+    shadowElevation = elevation,
+    border = if (tokens.isDark || designConfig.designStyle == com.example.ui.theme.PortalDesignStyle.LUXURY_OUTLINED) {
+      BorderStroke(1.dp, Color.White.copy(alpha = if (tokens.isDark) 0.18f else 0.28f))
     } else {
       null
     },
   ) {
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-      Column(modifier = Modifier.fillMaxWidth(), content = content)
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(bgBrush),
+        content = content,
+      )
     }
   }
 }
 
 /**
- * 2) Clean M3 Card Surface (previously left-rail card): crisp card with subtle hairline border
- *    and zero vertical accent bar clutter.
+ * 2) Accent Rail Card adapting corner radius, glass depth, and neumorphic shadow to PortalDesignConfig.
  */
 @Composable
 fun AccentRailCard(
@@ -152,20 +173,35 @@ fun AccentRailCard(
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
   enabled: Boolean = true,
-  shape: Shape = RoundedCornerShape(16.dp),
+  shape: Shape? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  val surfaceBg = if (tokens.isDark) {
-    lerp(MaterialTheme.colorScheme.surfaceContainerHigh, accentColor, 0.05f)
-  } else {
-    MaterialTheme.colorScheme.surfaceContainerLowest
+  val designConfig = com.example.ui.theme.LocalPortalDesignConfig.current
+  val resolvedShape = shape ?: RoundedCornerShape(designConfig.corners.mediumDp)
+  val surfaceBg = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> tokens.glassSurface
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> tokens.glassSurfaceElevated
+    else -> if (tokens.isDark) {
+      lerp(MaterialTheme.colorScheme.surfaceContainerHigh, accentColor, 0.05f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+  }
+  val elevation = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> if (tokens.isDark) 6.dp else 4.dp
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> 2.dp
+    else -> 0.dp
+  }
+  val borderStroke = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.LUXURY_OUTLINED -> BorderStroke(1.3.dp, accentColor.copy(alpha = if (tokens.isDark) 0.50f else 0.42f))
+    else -> BorderStroke(1.dp, accentColor.copy(alpha = if (tokens.isDark) 0.30f else 0.22f))
   }
 
   val cardModifier = if (onClick != null) {
     modifier
       .fillMaxWidth()
-      .clip(shape)
+      .clip(resolvedShape)
       .clickable(enabled = enabled, onClick = onClick)
   } else {
     modifier.fillMaxWidth()
@@ -173,11 +209,11 @@ fun AccentRailCard(
 
   Surface(
     modifier = cardModifier,
-    shape = shape,
+    shape = resolvedShape,
     color = surfaceBg,
     contentColor = MaterialTheme.colorScheme.onSurface,
-    border = BorderStroke(1.dp, accentColor.copy(alpha = if (tokens.isDark) 0.30f else 0.22f)),
-    shadowElevation = 0.dp,
+    border = borderStroke,
+    shadowElevation = elevation,
   ) {
     Row(
       modifier = Modifier
@@ -199,7 +235,7 @@ fun AccentRailCard(
 }
 
 /**
- * 3) Tonal Inset Card: clean flat M3 surface with hairline border for lists, logs, and empty states.
+ * 3) Tonal Inset Card adapting surface style, borders, shadows, and corners to PortalDesignConfig.
  */
 @Composable
 fun TonalInsetCard(
@@ -207,21 +243,36 @@ fun TonalInsetCard(
   onClick: (() -> Unit)? = null,
   enabled: Boolean = true,
   accentColor: Color? = null,
-  shape: Shape = RoundedCornerShape(14.dp),
+  shape: Shape? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  val bgColor = if (tokens.isDark) {
-    MaterialTheme.colorScheme.surfaceContainer
-  } else {
-    MaterialTheme.colorScheme.surfaceContainerLowest
+  val designConfig = com.example.ui.theme.LocalPortalDesignConfig.current
+  val resolvedShape = shape ?: RoundedCornerShape(designConfig.corners.mediumDp)
+  val bgColor = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> tokens.glassSurface
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> tokens.glassSurfaceElevated
+    else -> if (tokens.isDark) {
+      MaterialTheme.colorScheme.surfaceContainer
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLowest
+    }
   }
-  val borderColor = tokens.glassBorder
+  val borderColor = if (designConfig.designStyle == com.example.ui.theme.PortalDesignStyle.LUXURY_OUTLINED && accentColor != null) {
+    accentColor.copy(alpha = if (tokens.isDark) 0.44f else 0.36f)
+  } else {
+    tokens.glassBorder
+  }
+  val elevation = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> if (tokens.isDark) 5.dp else 4.dp
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> 1.5.dp
+    else -> 0.dp
+  }
 
   val interactive = if (onClick != null) {
     modifier
       .fillMaxWidth()
-      .clip(shape)
+      .clip(resolvedShape)
       .clickable(enabled = enabled, onClick = onClick)
   } else {
     modifier.fillMaxWidth()
@@ -229,41 +280,59 @@ fun TonalInsetCard(
 
   Surface(
     modifier = interactive,
-    shape = shape,
+    shape = resolvedShape,
     color = bgColor,
     contentColor = MaterialTheme.colorScheme.onSurface,
     border = BorderStroke(1.dp, borderColor),
-    shadowElevation = 0.dp,
+    shadowElevation = elevation,
   ) {
     Column(modifier = Modifier.fillMaxWidth(), content = content)
   }
 }
 
 /**
- * 4) Outlined Editorial Card: crisp M3 card surface with subtle hairline border.
+ * 4) Outlined Editorial Card adapting surface style, corners, and accent border to PortalDesignConfig.
  */
 @Composable
 fun OutlinedEditorialCard(
   modifier: Modifier = Modifier,
   accentColor: Color? = null,
-  shape: Shape = RoundedCornerShape(20.dp),
+  shape: Shape? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  val bgColor = if (tokens.isDark) {
-    MaterialTheme.colorScheme.surfaceContainer
-  } else {
-    MaterialTheme.colorScheme.surfaceContainerLowest
+  val designConfig = com.example.ui.theme.LocalPortalDesignConfig.current
+  val resolvedShape = shape ?: RoundedCornerShape(designConfig.corners.largeDp)
+  val bgColor = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> tokens.glassSurface
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> tokens.glassSurfaceElevated
+    else -> if (tokens.isDark) {
+      MaterialTheme.colorScheme.surfaceContainer
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLowest
+    }
   }
-  val borderColor = accentColor?.copy(alpha = if (tokens.isDark) 0.30f else 0.20f) ?: tokens.glassBorder
+  val borderColor = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.LUXURY_OUTLINED ->
+      accentColor?.copy(alpha = if (tokens.isDark) 0.50f else 0.42f) ?: tokens.glassBorder
+    else -> accentColor?.copy(alpha = if (tokens.isDark) 0.30f else 0.22f) ?: tokens.glassBorder
+  }
+  val elevation = when (designConfig.designStyle) {
+    com.example.ui.theme.PortalDesignStyle.NEUMORPHISM -> if (tokens.isDark) 6.dp else 4.dp
+    com.example.ui.theme.PortalDesignStyle.GLASSMORPHISM -> 2.dp
+    else -> 0.dp
+  }
 
   Surface(
     modifier = modifier.fillMaxWidth(),
-    shape = shape,
+    shape = resolvedShape,
     color = bgColor,
     contentColor = MaterialTheme.colorScheme.onSurface,
-    border = BorderStroke(1.dp, borderColor),
-    shadowElevation = 0.dp,
+    border = BorderStroke(
+      width = if (designConfig.designStyle == com.example.ui.theme.PortalDesignStyle.LUXURY_OUTLINED) 1.3.dp else 1.dp,
+      color = borderColor,
+    ),
+    shadowElevation = elevation,
   ) {
     Column(modifier = Modifier.fillMaxWidth(), content = content)
   }

@@ -52,6 +52,7 @@ import com.example.data.model.ThemePreference
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.ProvidePortalLayoutMetrics
 import com.example.ui.components.ThemeToggleButton
+import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
 
 @Composable
@@ -66,6 +67,7 @@ fun LoginScreen(
   val context = LocalContext.current
   val activity = context as? Activity
   val tokens = LocalPortalGlassTokens.current
+  val designConfig = LocalPortalDesignConfig.current
 
   AuroraBackground {
     ProvidePortalLayoutMetrics(
@@ -125,9 +127,9 @@ fun LoginScreen(
         Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Clean centered app emblem
+        // Clean centered app emblem honoring active corner preset
         Surface(
-          shape = RoundedCornerShape(24.dp),
+          shape = RoundedCornerShape(designConfig.corners.largeDp),
           color = tokens.glassSurfaceElevated,
           border = BorderStroke(1.dp, tokens.glassBorder),
           shadowElevation = 0.dp,
@@ -138,7 +140,7 @@ fun LoginScreen(
             contentDescription = stringResource(R.string.portal_full_title),
             modifier = Modifier
               .fillMaxSize()
-              .clip(RoundedCornerShape(24.dp))
+              .clip(RoundedCornerShape(designConfig.corners.largeDp))
               .testTag("login_app_logo"),
             contentScale = ContentScale.Crop,
           )
@@ -164,7 +166,7 @@ fun LoginScreen(
           if (!errorMessage.isNullOrBlank()) {
             Surface(
               color = MaterialTheme.colorScheme.errorContainer,
-              shape = RoundedCornerShape(12.dp),
+              shape = RoundedCornerShape(designConfig.corners.mediumDp),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
@@ -189,7 +191,7 @@ fun LoginScreen(
               .heightIn(min = 52.dp)
               .minimumInteractiveComponentSize()
               .testTag("google_sign_in_button"),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(designConfig.corners.buttonDp),
             colors = ButtonDefaults.buttonColors(
               containerColor = tokens.primaryButtonBg,
               contentColor = Color.White,

@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,11 +51,15 @@ import com.example.data.repository.PortalRepository
 import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.AnimatedSplashScreen
+import com.example.ui.components.LocalScreenshotsAllowed
 import com.example.ui.components.PortalWelcomeDialog
+import com.example.ui.components.applyActivityScreenshotPolicy
+import com.example.ui.components.isScreenshotsAllowedForRole
 import com.example.ui.screens.AdminPortalScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.StudentPortalScreen
 import com.example.ui.theme.LearningPortalTheme
+import com.example.ui.theme.PortalDesignConfig
 import com.example.ui.theme.ThemePreferences
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.ui.viewmodel.AuthViewModel
@@ -64,6 +69,7 @@ import com.google.firebase.FirebaseApp
 
 class MainActivity : ComponentActivity() {
   private var openUpdateRequestId by mutableIntStateOf(0)
+  private var screenshotsAllowed: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -71,15 +77,16 @@ class MainActivity : ComponentActivity() {
       runCatching { FirebaseApp.initializeApp(this) }
     }
     handleIncomingUpdateIntent(intent)
-    window.setFlags(
-      WindowManager.LayoutParams.FLAG_SECURE,
-      WindowManager.LayoutParams.FLAG_SECURE,
-    )
+    // Fail-closed: block screenshots, screen recording, and recents thumbnail until a verified Super Admin session is active
+    applyActivityScreenshotPolicy(this, allowScreenshots = false)
     enableEdgeToEdge()
     setContent {
       val context = LocalContext.current
       var themePreference by remember {
         mutableStateOf(ThemePreferences.loadThemePreference(context))
+      }
+      var designConfig by remember {
+        mutableStateOf(ThemePreferences.loadDesignConfig(context))
       }
       val systemDark = isSystemInDarkTheme()
       val isDarkTheme = when (themePreference) {
@@ -104,10 +111,15 @@ class MainActivity : ComponentActivity() {
         onDispose {}
       }
 
-      LearningPortalTheme(darkTheme = isDarkTheme) {
+      LearningPortalTheme(darkTheme = isDarkTheme, designConfig = designConfig) {
         AppContent(
           themePreference = themePreference,
+          designConfig = designConfig,
           openUpdateRequestId = openUpdateRequestId,
+          onScreenshotsAllowedChanged = { allowed ->
+            screenshotsAllowed = allowed
+            applyActivityScreenshotPolicy(this@MainActivity, allowScreenshots = allowed)
+          },
           onCycleTheme = {
             val next = when (themePreference) {
               ThemePreference.SYSTEM -> ThemePreference.LIGHT
@@ -117,8 +129,28 @@ class MainActivity : ComponentActivity() {
             themePreference = next
             ThemePreferences.saveThemePreference(context, next)
           },
+          onSelectThemePreference = { next ->
+            themePreference = next
+            ThemePreferences.saveThemePreference(context, next)
+          },
+          onUpdateDesignConfig = { next ->
+            designConfig = next
+            ThemePreferences.saveDesignConfig(context, next)
+          },
         )
       }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    applyActivityScreenshotPolicy(this, allowScreenshots = screenshotsAllowed)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      applyActivityScreenshotPolicy(this, allowScreenshots = screenshotsAllowed)
     }
   }
 
@@ -139,8 +171,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppContent(
   themePreference: ThemePreference,
+  designConfig: PortalDesignConfig,
   openUpdateRequestId: Int,
+  onScreenshotsAllowedChanged: (Boolean) -> Unit,
   onCycleTheme: () -> Unit,
+  onSelectThemePreference: (ThemePreference) -> Unit,
+  onUpdateDesignConfig: (PortalDesignConfig) -> Unit,
 ) {
   val context = LocalContext.current
   val appContext = context.applicationContext
@@ -208,16 +244,26 @@ private fun AppContent(
   }
 
   val authenticatedState = sessionState as? SessionUiState.Authenticated
-  if (showLaunchWelcome && authenticatedState != null) {
-    val authUser = authenticatedState.profile
-    PortalWelcomeDialog(
-      userName = authUser.displayName,
-      roleLabel = authUser.parsedRole.displayLabel,
-      onDismiss = { showLaunchWelcome = false },
-    )
+  val allowScreenshots = isScreenshotsAllowedForRole(authenticatedState?.profile?.parsedRole)
+
+  DisposableEffect(allowScreenshots) {
+    onScreenshotsAllowedChanged(allowScreenshots)
+    onDispose {
+      onScreenshotsAllowedChanged(false)
+    }
   }
 
-  AnimatedContent(
+  CompositionLocalProvider(LocalScreenshotsAllowed provides allowScreenshots) {
+    if (showLaunchWelcome && authenticatedState != null) {
+      val authUser = authenticatedState.profile
+      PortalWelcomeDialog(
+        userName = authUser.displayName,
+        roleLabel = authUser.parsedRole.displayLabel,
+        onDismiss = { showLaunchWelcome = false },
+      )
+    }
+
+    AnimatedContent(
     targetState = sessionState,
     transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) },
     contentKey = { state ->
@@ -265,8 +311,11 @@ private fun AppContent(
                 profile = state.profile,
                 viewModel = adminViewModel,
                 themePreference = themePreference,
+                designConfig = designConfig,
                 openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
+                onSelectThemePreference = onSelectThemePreference,
+                onUpdateDesignConfig = onUpdateDesignConfig,
                 onSignOut = { authViewModel.signOut(context) },
               )
             }
@@ -292,8 +341,11 @@ private fun AppContent(
                 profile = state.profile.copy(email = resolvedStudentEmail.ifBlank { state.profile.email }),
                 viewModel = studentViewModel,
                 themePreference = themePreference,
+                designConfig = designConfig,
                 openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
+                onSelectThemePreference = onSelectThemePreference,
+                onUpdateDesignConfig = onUpdateDesignConfig,
                 onRefreshRole = { authViewModel.refreshSessionRole() },
                 onSignOut = { authViewModel.signOut(context) },
               )
@@ -302,5 +354,6 @@ private fun AppContent(
         }
       }
     }
+  }
   }
 }

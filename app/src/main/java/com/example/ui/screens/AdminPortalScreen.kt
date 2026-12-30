@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.ViewCompact
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
@@ -156,6 +158,7 @@ import com.example.ui.components.AdminFreeCoursesTab
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.CourseListSkeleton
+import com.example.ui.components.DesignStudioTopBarButton
 import com.example.ui.components.DesignerSymbolButton
 import com.example.ui.components.FreeCourseDeadlineDialog
 import com.example.ui.components.FreeCourseEditorDialog
@@ -165,11 +168,15 @@ import com.example.ui.components.GradientHeroBannerCard
 import com.example.ui.components.MaterialListSkeleton
 import com.example.ui.components.IconBadgeStyle
 import com.example.ui.components.PortalActionIconPill
+import com.example.ui.components.PortalClassicBottomBar
 import com.example.ui.components.PortalCurvedBottomNavBar
 import com.example.ui.components.PortalCurvedNavItem
+import com.example.ui.components.PortalDesignStudioDialog
+import com.example.ui.components.PortalFloatingPillNavBar
 import com.example.ui.components.PortalOutlinedActionButton
 import com.example.ui.components.PortalPrimaryButton
 import com.example.ui.components.PortalSoftActionButton
+import com.example.ui.components.PortalTopTabBar
 import com.example.ui.components.StudentCourseRequestsAdminCard
 import com.example.ui.components.StudentListSkeleton
 import com.example.ui.components.StylishIconBadge
@@ -202,7 +209,11 @@ import com.example.ui.components.bounceClick
 import com.example.ui.components.currentPortalLayoutMetrics
 import com.example.ui.components.openAppUpdateLink
 import com.example.ui.components.portalDockItemColors
+import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
+import com.example.ui.theme.PortalDesignConfig
+import com.example.ui.theme.PortalLayoutDensity
+import com.example.ui.theme.PortalNavLayoutStyle
 import com.example.ui.viewmodel.AdminActionState
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.ui.viewmodel.MaterialOpenState
@@ -232,8 +243,11 @@ fun AdminPortalScreen(
   viewModel: AdminPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
+  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
   openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
+  onSelectThemePreference: (ThemePreference) -> Unit = {},
+  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
 ) {
   val context = LocalContext.current
   val isSuperAdmin = viewModel.isSuperAdmin
@@ -287,6 +301,17 @@ fun AdminPortalScreen(
   var confirmDeleteCourse by remember { mutableStateOf<Course?>(null) }
   var confirmDeleteQuestion by remember { mutableStateOf<TestQuestion?>(null) }
   var showQuickActionsSheet by remember { mutableStateOf(false) }
+  var showDesignStudioDialog by remember { mutableStateOf(false) }
+
+  if (showDesignStudioDialog) {
+    PortalDesignStudioDialog(
+      themePreference = themePreference,
+      designConfig = designConfig,
+      onSelectThemePreference = onSelectThemePreference,
+      onUpdateDesignConfig = onUpdateDesignConfig,
+      onDismiss = { showDesignStudioDialog = false },
+    )
+  }
 
   val freeCourses = (freeCoursesState as? UiState.Success)?.data.orEmpty()
   val visibleFreeCoursesForRole = remember(freeCourses, isSuperAdmin) {
@@ -952,6 +977,9 @@ fun AdminPortalScreen(
   if (showQuickActionsSheet) {
     ModalBottomSheet(
       onDismissRequest = { showQuickActionsSheet = false },
+      properties = androidx.compose.material3.ModalBottomSheetProperties(
+        securePolicy = com.example.ui.components.currentDialogSecurePolicy(),
+      ),
       containerColor = tokens.glassSurfaceElevated,
       contentColor = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.testTag("admin_quick_actions_sheet"),
@@ -1090,6 +1118,38 @@ fun AdminPortalScreen(
             onClick = {
               showQuickActionsSheet = false
               selectedTab = 3
+            },
+          ),
+        )
+        CategorizedOptionTile(
+          item = CategorizedOptionItem(
+            id = "qa_design_studio",
+            title = "UI Theme & Layout Studio",
+            icon = Icons.Filled.Palette,
+            accentColor = tokens.primaryAccent,
+            testTag = "quick_action_design_studio",
+            onClick = {
+              showQuickActionsSheet = false
+              showDesignStudioDialog = true
+            },
+          ),
+        )
+        CategorizedOptionTile(
+          item = CategorizedOptionItem(
+            id = "qa_toggle_density",
+            title = if (designConfig.density == PortalLayoutDensity.COMPACT) "Switch to Comfortable Density" else "Switch to Compact Density",
+            icon = Icons.Filled.ViewCompact,
+            accentColor = tokens.cyanAccent,
+            testTag = "quick_action_toggle_density",
+            onClick = {
+              showQuickActionsSheet = false
+              val nextDensity = if (designConfig.density == PortalLayoutDensity.COMPACT) {
+                PortalLayoutDensity.COMFORTABLE
+              } else {
+                PortalLayoutDensity.COMPACT
+              }
+              onUpdateDesignConfig(designConfig.copy(density = nextDensity))
+              viewModel.postFeedback("Layout density: ${nextDensity.label}")
             },
           ),
         )
@@ -1431,6 +1491,14 @@ fun AdminPortalScreen(
           accentColor = tokens.primaryAccent,
           items = listOf(
             PortalDrawerEntry(
+              id = "sb_design_studio",
+              label = "Appearance & Layout",
+              icon = Icons.Filled.Palette,
+              accentColor = tokens.primaryAccent,
+              testTag = "sidebar_item_design_studio",
+              onClick = { closeAndRun { showDesignStudioDialog = true } },
+            ),
+            PortalDrawerEntry(
               id = "sb_profile",
               label = "Profile & Check Update",
               icon = Icons.Filled.Person,
@@ -1563,6 +1631,14 @@ fun AdminPortalScreen(
           title = "Account",
           accentColor = tokens.primaryAccent,
           items = listOf(
+            PortalDrawerEntry(
+              id = "sb_design_studio",
+              label = "Appearance & Layout",
+              icon = Icons.Filled.Palette,
+              accentColor = tokens.primaryAccent,
+              testTag = "sidebar_item_design_studio",
+              onClick = { closeAndRun { showDesignStudioDialog = true } },
+            ),
             PortalDrawerEntry(
               id = "sb_profile",
               label = "Profile & Check Update",
@@ -1697,6 +1773,9 @@ fun AdminPortalScreen(
                     )
                   }
                 }
+                DesignStudioTopBarButton(
+                  onClick = { showDesignStudioDialog = true },
+                )
                 ThemeToggleButton(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
@@ -1720,6 +1799,25 @@ fun AdminPortalScreen(
               },
             )
             HorizontalDivider(thickness = 1.dp, color = tokens.glassBorder)
+            if (!isExpanded && selectedCourse == null && designConfig.navLayout == PortalNavLayoutStyle.TOP_TABS) {
+              val topNavItems = roleNavItems
+                .filter { it.index != 3 && it.index != 5 && it.index != 6 && it.index != 7 }
+                .map { nav ->
+                  PortalCurvedNavItem(
+                    index = nav.index,
+                    label = nav.label,
+                    selectedIcon = nav.selectedIcon,
+                    unselectedIcon = nav.unselectedIcon,
+                    contentDescription = nav.contentDescription,
+                    testTag = nav.testTag,
+                  )
+                }
+              PortalTopTabBar(
+                items = topNavItems,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+              )
+            }
           }
         },
         floatingActionButton = {
@@ -1781,6 +1879,25 @@ fun AdminPortalScreen(
                 Icon(Icons.Filled.Add, contentDescription = "Add free online course")
               }
             }
+            !isExpanded && selectedCourse == null && designConfig.navLayout != PortalNavLayoutStyle.CURVED_DOCK -> {
+              FloatingActionButton(
+                onClick = {
+                  when {
+                    isSuperAdmin && selectedTab == 1 -> showCreateCourseDialog = true
+                    isSuperAdmin && selectedTab == 2 -> showAddStudentDialog = true
+                    isSuperAdmin && selectedTab == 7 -> showAddFreeCourseDialog = true
+                    selectedTab == 4 && courses.isNotEmpty() -> showAddQuestionDialog = true
+                    else -> showQuickActionsSheet = true
+                  }
+                },
+                shape = RoundedCornerShape(designConfig.corners.buttonDp),
+                containerColor = tokens.primaryButtonBg,
+                contentColor = Color.White,
+                modifier = Modifier.testTag("admin_center_fab"),
+              ) {
+                Icon(Icons.Filled.Add, contentDescription = "Quick Actions")
+              }
+            }
           }
         },
         bottomBar = {
@@ -1829,17 +1946,30 @@ fun AdminPortalScreen(
                 onClick = { showQuickActionsSheet = true },
               )
             }
-            PortalCurvedBottomNavBar(
-              leftItems = dockNavItems.take(2),
-              rightItems = dockNavItems.drop(2),
-              selectedIndex = selectedTab,
-              onSelect = { selectedTab = it },
-              centerIcon = centerAction.icon,
-              centerContentDescription = centerAction.contentDescription,
-              centerTag = centerAction.testTag,
-              onCenterClick = centerAction.onClick,
-              centerSelected = showQuickActionsSheet,
-            )
+            when (designConfig.navLayout) {
+              PortalNavLayoutStyle.CURVED_DOCK -> PortalCurvedBottomNavBar(
+                leftItems = dockNavItems.take(2),
+                rightItems = dockNavItems.drop(2),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                centerIcon = centerAction.icon,
+                centerContentDescription = centerAction.contentDescription,
+                centerTag = centerAction.testTag,
+                onCenterClick = centerAction.onClick,
+                centerSelected = showQuickActionsSheet,
+              )
+              PortalNavLayoutStyle.FLOATING_PILL -> PortalFloatingPillNavBar(
+                items = dockNavItems,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+              )
+              PortalNavLayoutStyle.CLASSIC_BAR -> PortalClassicBottomBar(
+                items = dockNavItems,
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+              )
+              PortalNavLayoutStyle.TOP_TABS -> Unit
+            }
           }
         },
       ) { innerPadding ->
@@ -2179,6 +2309,12 @@ fun AdminPortalScreen(
                         )
                       },
                       onSignOut = onSignOut,
+                      themePreference = themePreference,
+                      designConfig = designConfig,
+                      onSelectThemePreference = onSelectThemePreference,
+                      onUpdateDesignConfig = onUpdateDesignConfig,
+                      onOpenDesignStudio = { showDesignStudioDialog = true },
+                      onFeedbackMessage = { message -> viewModel.postFeedback(message) },
                     )
                     else -> AdminExamsAndStaffTab(
                       isSuperAdmin = isSuperAdmin,

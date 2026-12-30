@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
@@ -186,12 +187,14 @@ import com.example.ui.components.currentPortalLayoutMetrics
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdateNotificationHelper
 import com.example.ui.components.AppUpdatePromptDialog
+import com.example.ui.components.PortalAppDiagnosticsCard
 import com.example.ui.components.PortalAppUpdateCheckSection
 import com.example.ui.components.AuroraBackground
 import com.example.ui.components.CategorizedOptionItem
 import com.example.ui.components.CategorizedOptionsSection
 import com.example.ui.components.CategorySectionHeader
 import com.example.ui.components.CourseSummaryCard
+import com.example.ui.components.DesignStudioTopBarButton
 import com.example.ui.components.DesignerSymbolButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InAppDocumentPreviewDialog
@@ -202,13 +205,18 @@ import com.example.ui.components.PdfViewerDialog
 import com.example.ui.components.PortalCategorizedDrawerSheet
 import com.example.ui.components.PortalCategoryTabItem
 import com.example.ui.components.PortalCategoryTabStrip
+import com.example.ui.components.PortalClassicBottomBar
 import com.example.ui.components.PortalCurvedBottomNavBar
 import com.example.ui.components.PortalCurvedNavItem
+import com.example.ui.components.PortalDesignStudioDialog
+import com.example.ui.components.PortalDesignStudioSection
 import com.example.ui.components.PortalDrawerCategory
 import com.example.ui.components.PortalDrawerEntry
 import com.example.ui.components.PortalExportHelper
 import com.example.ui.components.PortalFloatingDock
+import com.example.ui.components.PortalFloatingPillNavBar
 import com.example.ui.components.PortalFormatters
+import com.example.ui.components.PortalTopTabBar
 import com.example.ui.components.PortalWishesCatalog
 import com.example.ui.components.ChooseCourseRequestDialog
 import com.example.ui.components.SecureDialogWindowFlag
@@ -221,7 +229,10 @@ import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
 import com.example.ui.components.openAppUpdateLink
 import com.example.ui.components.portalDockItemColors
+import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
+import com.example.ui.theme.PortalDesignConfig
+import com.example.ui.theme.PortalNavLayoutStyle
 import com.example.ui.viewmodel.ExamSessionState
 import com.example.ui.viewmodel.MaterialOpenState
 import com.example.ui.viewmodel.StudentPortalViewModel
@@ -245,8 +256,11 @@ fun StudentPortalScreen(
   viewModel: StudentPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
+  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
   openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
+  onSelectThemePreference: (ThemePreference) -> Unit = {},
+  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
   onRefreshRole: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -271,10 +285,21 @@ fun StudentPortalScreen(
   var autoStartUpdateDownload by remember { mutableStateOf(false) }
   var isCheckingUpdates by remember { mutableStateOf(false) }
   var showGlobalFocusTimer by remember { mutableStateOf(false) }
+  var showDesignStudioDialog by remember { mutableStateOf(false) }
   var webRegistrationFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
   var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   val snackbarHostState = remember { SnackbarHostState() }
   val coroutineScope = rememberCoroutineScope()
+
+  if (showDesignStudioDialog) {
+    PortalDesignStudioDialog(
+      themePreference = themePreference,
+      designConfig = designConfig,
+      onSelectThemePreference = onSelectThemePreference,
+      onUpdateDesignConfig = onUpdateDesignConfig,
+      onDismiss = { showDesignStudioDialog = false },
+    )
+  }
 
   if (webRegistrationFreeCourse != null) {
     FreeCourseWebRegistrationDialog(
@@ -524,6 +549,14 @@ fun StudentPortalScreen(
           accentColor = tokens.primaryAccent,
           items = listOf(
             PortalDrawerEntry(
+              id = "stu_sb_design_studio",
+              label = "Appearance & Layout",
+              icon = Icons.Filled.Palette,
+              accentColor = tokens.primaryAccent,
+              testTag = "sidebar_item_design_studio",
+              onClick = { closeAndRun { showDesignStudioDialog = true } },
+            ),
+            PortalDrawerEntry(
               id = "stu_sb_profile",
               label = "Profile & Check Update",
               icon = Icons.Filled.Person,
@@ -645,6 +678,9 @@ fun StudentPortalScreen(
                 }
               },
               actions = {
+                DesignStudioTopBarButton(
+                  onClick = { showDesignStudioDialog = true },
+                )
                 ThemeToggleButton(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
@@ -668,12 +704,55 @@ fun StudentPortalScreen(
               },
             )
             HorizontalDivider(thickness = 1.dp, color = tokens.glassBorder)
+            if (!isExpanded && selectedCourse == null && designConfig.navLayout == PortalNavLayoutStyle.TOP_TABS) {
+              val topItems = buildList {
+                add(
+                  PortalCurvedNavItem(
+                    index = 0,
+                    label = "Learn",
+                    selectedIcon = Icons.Filled.MenuBook,
+                    unselectedIcon = Icons.Outlined.MenuBook,
+                    contentDescription = "My Courses & Study Notes",
+                    testTag = "student_tab_courses",
+                  )
+                )
+                if (hasTestAccess) {
+                  add(
+                    PortalCurvedNavItem(
+                      index = 2,
+                      label = "Exams",
+                      selectedIcon = Icons.Filled.Quiz,
+                      unselectedIcon = Icons.Outlined.Quiz,
+                      contentDescription = "Practice & Final Online Exams",
+                      testTag = "student_tab_tests",
+                    )
+                  )
+                }
+                add(
+                  PortalCurvedNavItem(
+                    index = 99,
+                    label = "Focus",
+                    selectedIcon = Icons.Filled.Timer,
+                    unselectedIcon = Icons.Outlined.Timer,
+                    contentDescription = "Study Focus Timer",
+                    testTag = "student_tab_focus",
+                  )
+                )
+              }
+              PortalTopTabBar(
+                items = topItems,
+                selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
+                onSelect = { idx ->
+                  if (idx == 99) showGlobalFocusTimer = true else selectedTab = idx
+                },
+              )
+            }
           }
         },
         bottomBar = {
-          if (!isExpanded && selectedCourse == null) {
-            if (hasTestAccess) {
-              val leftItems = listOf(
+          if (!isExpanded && selectedCourse == null && designConfig.navLayout != PortalNavLayoutStyle.TOP_TABS) {
+            val studentFlatItems = buildList {
+              add(
                 PortalCurvedNavItem(
                   index = 0,
                   label = "Learn",
@@ -683,70 +762,105 @@ fun StudentPortalScreen(
                   testTag = "student_tab_courses",
                 )
               )
-              val rightItems = listOf(
+              if (hasTestAccess) {
+                add(
+                  PortalCurvedNavItem(
+                    index = 2,
+                    label = "Exams",
+                    selectedIcon = Icons.Filled.Quiz,
+                    unselectedIcon = Icons.Outlined.Quiz,
+                    contentDescription = "Practice & Final Online Exams",
+                    testTag = "student_tab_tests",
+                  )
+                )
+              }
+              add(
                 PortalCurvedNavItem(
                   index = 99,
                   label = "Focus",
                   selectedIcon = Icons.Filled.Timer,
                   unselectedIcon = Icons.Outlined.Timer,
                   contentDescription = "Study Focus Timer",
-                  testTag = "student_tab_focus",
+                  testTag = if (hasTestAccess) "student_tab_focus" else "student_center_focus_fab",
                 )
               )
-              PortalCurvedBottomNavBar(
-                leftItems = leftItems,
-                rightItems = rightItems,
-                selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
-                onSelect = { idx ->
-                  if (idx == 99) {
-                    showGlobalFocusTimer = true
-                  } else {
-                    selectedTab = idx
-                  }
-                },
-                centerIcon = Icons.Filled.Quiz,
-                centerContentDescription = "Practice & Final Online Exams",
-                centerTag = "student_tab_tests",
-                onCenterClick = { selectedTab = 2 },
-                centerSelected = selectedTab == 2,
-                centerLabel = "Exams",
-              )
-            } else {
-              PortalFloatingDock {
-                val navItemColors = NavigationBarItemDefaults.colors(
-                  selectedIconColor = tokens.primaryAccent,
-                  selectedTextColor = tokens.primaryAccent,
-                  indicatorColor = tokens.primaryAccent.copy(alpha = if (tokens.isDark) 0.22f else 0.12f),
-                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                NavigationBarItem(
-                  selected = selectedTab == 0 && !showGlobalFocusTimer,
-                  onClick = { selectedTab = 0 },
-                  colors = navItemColors,
-                  icon = {
-                    Icon(
-                      imageVector = if (selectedTab == 0 && !showGlobalFocusTimer) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
-                      contentDescription = "My Courses & Study Notes",
-                    )
+            }
+            when (designConfig.navLayout) {
+              PortalNavLayoutStyle.FLOATING_PILL -> {
+                PortalFloatingPillNavBar(
+                  items = studentFlatItems,
+                  selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
+                  onSelect = { idx ->
+                    if (idx == 99) showGlobalFocusTimer = true else selectedTab = idx
                   },
-                  label = { Text("Learn", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                  modifier = Modifier.testTag("student_tab_courses"),
-                )
-                NavigationBarItem(
-                  selected = showGlobalFocusTimer,
-                  onClick = { showGlobalFocusTimer = true },
-                  colors = navItemColors,
-                  icon = {
-                    Icon(
-                      imageVector = if (showGlobalFocusTimer) Icons.Filled.Timer else Icons.Outlined.Timer,
-                      contentDescription = "Study Focus Timer",
-                    )
-                  },
-                  label = { Text("Focus", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                  modifier = Modifier.testTag("student_center_focus_fab"),
                 )
               }
+              PortalNavLayoutStyle.CLASSIC_BAR -> {
+                PortalClassicBottomBar(
+                  items = studentFlatItems,
+                  selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
+                  onSelect = { idx ->
+                    if (idx == 99) showGlobalFocusTimer = true else selectedTab = idx
+                  },
+                )
+              }
+              PortalNavLayoutStyle.CURVED_DOCK -> {
+                if (hasTestAccess) {
+                  val leftItems = listOf(studentFlatItems.first())
+                  val rightItems = listOf(studentFlatItems.last())
+                  PortalCurvedBottomNavBar(
+                    leftItems = leftItems,
+                    rightItems = rightItems,
+                    selectedIndex = if (showGlobalFocusTimer) 99 else selectedTab,
+                    onSelect = { idx ->
+                      if (idx == 99) showGlobalFocusTimer = true else selectedTab = idx
+                    },
+                    centerIcon = Icons.Filled.Quiz,
+                    centerContentDescription = "Practice & Final Online Exams",
+                    centerTag = "student_tab_tests",
+                    onCenterClick = { selectedTab = 2 },
+                    centerSelected = selectedTab == 2,
+                    centerLabel = "Exams",
+                  )
+                } else {
+                  PortalFloatingDock {
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                      selectedIconColor = tokens.primaryAccent,
+                      selectedTextColor = tokens.primaryAccent,
+                      indicatorColor = tokens.primaryAccent.copy(alpha = if (tokens.isDark) 0.22f else 0.12f),
+                      unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                      unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    NavigationBarItem(
+                      selected = selectedTab == 0 && !showGlobalFocusTimer,
+                      onClick = { selectedTab = 0 },
+                      colors = navItemColors,
+                      icon = {
+                        Icon(
+                          imageVector = if (selectedTab == 0 && !showGlobalFocusTimer) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                          contentDescription = "My Courses & Study Notes",
+                        )
+                      },
+                      label = { Text("Learn", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                      modifier = Modifier.testTag("student_tab_courses"),
+                    )
+                    NavigationBarItem(
+                      selected = showGlobalFocusTimer,
+                      onClick = { showGlobalFocusTimer = true },
+                      colors = navItemColors,
+                      icon = {
+                        Icon(
+                          imageVector = if (showGlobalFocusTimer) Icons.Filled.Timer else Icons.Outlined.Timer,
+                          contentDescription = "Study Focus Timer",
+                        )
+                      },
+                      label = { Text("Focus", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                      modifier = Modifier.testTag("student_center_focus_fab"),
+                    )
+                  }
+                }
+              }
+              PortalNavLayoutStyle.TOP_TABS -> Unit
             }
           }
         },
@@ -990,6 +1104,16 @@ fun StudentPortalScreen(
                         }
                       },
                       onSignOut = onSignOut,
+                      themePreference = themePreference,
+                      designConfig = designConfig,
+                      onSelectThemePreference = onSelectThemePreference,
+                      onUpdateDesignConfig = onUpdateDesignConfig,
+                      onOpenDesignStudio = { showDesignStudioDialog = true },
+                      onFeedbackMessage = { msg ->
+                        coroutineScope.launch {
+                          snackbarHostState.showSnackbar(msg)
+                        }
+                      },
                     )
                   }
                 }
@@ -1431,6 +1555,7 @@ internal fun OnlineMcqExamDialog(
       decorFitsSystemWindows = false,
       dismissOnBackPress = examSessionState !is ExamSessionState.InProgress,
       dismissOnClickOutside = false,
+      securePolicy = com.example.ui.components.currentDialogSecurePolicy(),
     ),
   ) {
     // Enforce FLAG_SECURE inside the exam dialog window as well
@@ -2974,6 +3099,12 @@ private fun StudentProfileTab(
   onInstallUpdate: (String) -> Unit = {},
   onCheckUpdates: () -> Unit = {},
   onSignOut: () -> Unit,
+  themePreference: ThemePreference = ThemePreference.SYSTEM,
+  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
+  onSelectThemePreference: (ThemePreference) -> Unit = {},
+  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
+  onOpenDesignStudio: () -> Unit = {},
+  onFeedbackMessage: (String) -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
   val hasUpdate = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
@@ -2982,6 +3113,7 @@ private fun StudentProfileTab(
   val profileCategoryTabs = remember(hasUpdate) {
     listOf(
       PortalCategoryTabItem("all", "Overview", Icons.Filled.Dashboard, testTag = "profile_cat_all"),
+      PortalCategoryTabItem("appearance", "Appearance", Icons.Filled.Palette, testTag = "profile_cat_appearance"),
       PortalCategoryTabItem("academic", "Enrollment", Icons.Filled.Badge, testTag = "profile_cat_academic"),
       PortalCategoryTabItem(
         key = "updates",
@@ -3098,6 +3230,33 @@ private fun StudentProfileTab(
             onRefreshRole = onRefreshRole,
           )
         }
+      }
+    }
+
+    if (selectedProfileCategory == "appearance") {
+      item {
+        PortalDesignStudioSection(
+          themePreference = themePreference,
+          designConfig = designConfig,
+          onSelectThemePreference = onSelectThemePreference,
+          onUpdateDesignConfig = onUpdateDesignConfig,
+        )
+      }
+    }
+
+    if (selectedProfileCategory == "all" || selectedProfileCategory == "appearance" || selectedProfileCategory == "academic") {
+      item {
+        PortalAppDiagnosticsCard(
+          roleLabel = "Student Learner",
+          onOpenDesignStudio = {
+            if (selectedProfileCategory == "appearance") {
+              onOpenDesignStudio()
+            } else {
+              selectedProfileCategory = "appearance"
+            }
+          },
+          onCacheCleared = onFeedbackMessage,
+        )
       }
     }
 

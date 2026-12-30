@@ -128,3 +128,94 @@ val DarkCategoryCyan = Color(0xFF38BDF8)
 val DarkCategoryEmerald = Color(0xFF34D399)
 val DarkCategoryAmber = Color(0xFFFBBF24)
 val DarkCategoryRose = Color(0xFFFB7185)
+
+// ============================================================================
+// CENTRAL 50–950 COLOR SHADE SYSTEM
+// ============================================================================
+
+val RoyalIndigoShades = ColorShadeScale(
+  s50 = Color(0xFFF5F3FF),
+  s100 = Color(0xFFEDE9FE),
+  s200 = Color(0xFFDDD6FE),
+  s300 = Color(0xFFC4B5FD),
+  s400 = Color(0xFFA78BFA),
+  s500 = Color(0xFF7C5DFA),
+  s600 = Color(0xFF6346F2),
+  s700 = Color(0xFF5134D4),
+  s800 = Color(0xFF3F28A8),
+  s900 = Color(0xFF311B92),
+  s950 = Color(0xFF1B1045),
+)
+
+val OceanSkyShades = ColorShadeScale(
+  s50 = Color(0xFFF0F9FF),
+  s100 = Color(0xFFE0F2FE),
+  s200 = Color(0xFFBAE6FD),
+  s300 = Color(0xFF7DD3FC),
+  s400 = Color(0xFF38BDF8),
+  s500 = Color(0xFF0EA5E9),
+  s600 = Color(0xFF0284C7),
+  s700 = Color(0xFF0369A1),
+  s800 = Color(0xFF075985),
+  s900 = Color(0xFF0C4A6E),
+  s950 = Color(0xFF082F49),
+)
+
+val EmeraldMintShades = ColorShadeScale(
+  s50 = Color(0xFFECFDF5),
+  s100 = Color(0xFFD1FAE5),
+  s200 = Color(0xFFA7F3D0),
+  s300 = Color(0xFF6EE7B7),
+  s400 = Color(0xFF34D399),
+  s500 = Color(0xFF10B981),
+  s600 = Color(0xFF059669),
+  s700 = Color(0xFF047857),
+  s800 = Color(0xFF065F46),
+  s900 = Color(0xFF064E3B),
+  s950 = Color(0xFF022C22),
+)
+
+val SunsetAmberShades = ColorShadeScale(
+  s50 = Color(0xFFFFFBEB),
+  s100 = Color(0xFFFEF3C7),
+  s200 = Color(0xFFFDE68A),
+  s300 = Color(0xFFFCD34D),
+  s400 = Color(0xFFFBBF24),
+  s500 = Color(0xFFF59E0B),
+  s600 = Color(0xFFD97706),
+  s700 = Color(0xFFB45309),
+  s800 = Color(0xFF92400E),
+  s900 = Color(0xFF78350F),
+  s950 = Color(0xFF451A03),
+)
+
+val CrimsonRoseShades = ColorShadeScale(
+  s50 = Color(0xFFFFF1F2),
+  s100 = Color(0xFFFFE4E6),
+  s200 = Color(0xFFFECDD3),
+  s300 = Color(0xFFFDA4AF),
+  s400 = Color(0xFFFB7185),
+  s500 = Color(0xFFF43F5E),
+  s600 = Color(0xFFE11D48),
+  s700 = Color(0xFFBE123C),
+  s800 = Color(0xFF9F1239),
+  s900 = Color(0xFF881337),
+  s950 = Color(0xFF4C0519),
+)
+
+val SlateLuxuryShades = ColorShadeScale(
+  s50 = Color(0xFFF8FAFC),
+  s100 = Color(0xFFF1F5F9),
+  s200 = Color(0xFFE2E8F0),
+  s300 = Color(0xFFCBD5E1),
+  s400 = Color(0xFF94A3B8),
+  s500 = Color(0xFF64748B),
+  s600 = Color(0xFF334155),
+  s700 = Color(0xFF1E293B),
+  s800 = Color(0xFF172033),
+  s900 = Color(0xFF0F172A),
+  s950 = Color(0xFF090D16),
+)
+
+val NeutralSlateShades = SlateLuxuryShades
+

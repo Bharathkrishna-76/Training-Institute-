@@ -162,6 +162,7 @@ fun FreeCourseWebRegistrationDialog(
     properties = DialogProperties(
       usePlatformDefaultWidth = false,
       decorFitsSystemWindows = false,
+      securePolicy = currentDialogSecurePolicy(),
     ),
   ) {
     SecureDialogWindowFlag()
