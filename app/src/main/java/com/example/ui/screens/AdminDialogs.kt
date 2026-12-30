@@ -72,6 +72,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.CourseFolderPath
+import com.example.data.local.CourseFolderStore
 import com.example.data.model.Course
 import com.example.data.model.EmailValidationResult
 import com.example.data.model.EmailValidator
@@ -108,16 +110,24 @@ private val LICENSE_MONTH_PRESETS = listOf(
 fun CreateCourseDialog(
   onConfirm: (title: String, code: String, category: String, instructor: String, description: String) -> Unit,
   onDismiss: () -> Unit,
+  onConfirmWithFolders: (
+    (title: String, code: String, category: String, instructor: String, description: String, initialFolders: List<String>) -> Unit
+  )? = null,
 ) {
   var title by remember { mutableStateOf("") }
   var code by remember { mutableStateOf("") }
   var category by remember { mutableStateOf("Programming") }
   var instructor by remember { mutableStateOf("") }
   var description by remember { mutableStateOf("") }
+  val initialFolders = remember { mutableStateListOf<String>() }
   var error by remember { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+    modifier = Modifier
+      .fillMaxWidth(0.92f)
+      .widthIn(max = 560.dp),
     title = { Text("Create New Course") },
     text = {
       SecureDialogWindowFlag()
@@ -166,6 +176,7 @@ fun CreateCourseDialog(
           maxLines = 4,
           modifier = Modifier.fillMaxWidth(),
         )
+        CourseInitialFolderBuilder(folders = initialFolders)
         if (error != null) {
           Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
@@ -179,7 +190,17 @@ fun CreateCourseDialog(
             code.trim().length < 2 -> error = "Course code is required"
             category.trim().length < 2 -> error = "Category is required"
             instructor.trim().length < 2 -> error = "Instructor name is required"
-            else -> onConfirm(title, code, category, instructor, description)
+            else -> {
+              val cleanFolders = initialFolders
+                .map { CourseFolderStore.sanitizeFolderName(it) }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+              if (onConfirmWithFolders != null) {
+                onConfirmWithFolders(title, code, category, instructor, description, cleanFolders)
+              } else {
+                onConfirm(title, code, category, instructor, description)
+              }
+            }
           }
         },
         modifier = Modifier.testTag("save_course_button"),
@@ -630,12 +651,15 @@ fun UploadMaterialDialog(
     driveUrl: String,
   ) -> Unit,
   onDismiss: () -> Unit,
+  existingFolders: List<CourseFolderPath> = emptyList(),
+  initialMainFolder: String = course.code,
+  initialSubFolder: String = "",
 ) {
   val context = LocalContext.current
   var useLinkMode by remember { mutableStateOf(false) }
   var title by remember { mutableStateOf("") }
-  var mainFolderName by remember(course.id) { mutableStateOf(course.code) }
-  var subFolderName by remember(course.id) { mutableStateOf("") }
+  var mainFolderName by remember(course.id, initialMainFolder) { mutableStateOf(initialMainFolder.ifBlank { course.code }) }
+  var subFolderName by remember(course.id, initialSubFolder) { mutableStateOf(initialSubFolder) }
   var selectedUri by remember { mutableStateOf<Uri?>(null) }
   var selectedFileLabel by remember { mutableStateOf<String?>(null) }
   var driveUrl by remember { mutableStateOf("") }
@@ -727,7 +751,12 @@ fun UploadMaterialDialog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          listOf(course.code, "Lecture Notes", "Assignments").distinct().forEach { preset ->
+          val mainSuggestions = (existingFolders.map { it.mainFolder } +
+            listOf(course.code, "Lecture Notes", "Assignments"))
+            .map { CourseFolderStore.sanitizeFolderName(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+          mainSuggestions.forEach { preset ->
             FilterChip(
               selected = mainFolderName.equals(preset, ignoreCase = true),
               onClick = { mainFolderName = preset },
@@ -752,7 +781,14 @@ fun UploadMaterialDialog(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          listOf("Unit 1", "PDF Notes", "PPT Slides", "Lab Manual").forEach { subPreset ->
+          val existingSubs = existingFolders
+            .filter { it.mainFolder.equals(mainFolderName.trim(), ignoreCase = true) && it.subFolder.isNotBlank() }
+            .map { it.subFolder }
+          val subSuggestions = (existingSubs + listOf("Unit 1", "PDF Notes", "PPT Slides", "Lab Manual"))
+            .map { CourseFolderStore.sanitizeFolderName(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+          subSuggestions.forEach { subPreset ->
             FilterChip(
               selected = subFolderName.equals(subPreset, ignoreCase = true),
               onClick = {

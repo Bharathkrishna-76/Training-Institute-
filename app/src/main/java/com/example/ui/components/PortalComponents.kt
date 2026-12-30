@@ -74,6 +74,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -772,6 +773,7 @@ fun MaterialItemCard(
   isLocked: Boolean,
   onOpenClick: () -> Unit,
   modifier: Modifier = Modifier,
+  onMoveClick: (() -> Unit)? = null,
   onDeleteClick: (() -> Unit)? = null,
 ) {
   val tokens = LocalPortalGlassTokens.current
@@ -860,6 +862,15 @@ fun MaterialItemCard(
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.testTag("open_material_${material.id}"),
           )
+          if (onMoveClick != null) {
+            PortalActionIconPill(
+              icon = Icons.AutoMirrored.Filled.DriveFileMove,
+              contentDescription = "Move ${material.title} to folder",
+              onClick = onMoveClick,
+              tint = tokens.tealAccent,
+              modifier = Modifier.testTag("move_material_${material.id}"),
+            )
+          }
           if (onDeleteClick != null) {
             PortalActionIconPill(
               icon = Icons.Filled.DeleteOutline,

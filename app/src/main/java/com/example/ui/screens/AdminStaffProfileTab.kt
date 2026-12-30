@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -54,13 +53,10 @@ import com.example.ui.components.PortalAppDiagnosticsCard
 import com.example.ui.components.PortalAppUpdateCheckSection
 import com.example.ui.components.PortalCategoryTabItem
 import com.example.ui.components.PortalCategoryTabStrip
-import com.example.ui.components.PortalDesignStudioSection
 import com.example.ui.components.PortalOutlinedActionButton
 import com.example.ui.components.StylishIconBadge
 import com.example.ui.components.currentPortalLayoutMetrics
-import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
-import com.example.ui.theme.PortalDesignConfig
 
 @Composable
 fun AdminStaffProfileTab(
@@ -75,21 +71,17 @@ fun AdminStaffProfileTab(
   onCheckUpdates: () -> Unit,
   onSignOut: () -> Unit,
   initialCategory: String = "overview",
-  themePreference: ThemePreference = ThemePreference.SYSTEM,
-  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
-  onSelectThemePreference: (ThemePreference) -> Unit = {},
-  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
-  onOpenDesignStudio: () -> Unit = {},
   onFeedbackMessage: (String) -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
   val hasUpdate = appUpdateRelease?.isUpdateAvailable(BuildConfig.VERSION_CODE) == true
-  var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+  var selectedCategory by remember(initialCategory) {
+    mutableStateOf(if (initialCategory == "appearance") "overview" else initialCategory)
+  }
 
   val profileTabs = remember(hasUpdate) {
     listOf(
       PortalCategoryTabItem("overview", "Overview", Icons.Filled.Dashboard, testTag = "admin_profile_cat_overview"),
-      PortalCategoryTabItem("appearance", "Appearance", Icons.Filled.Palette, testTag = "admin_profile_cat_appearance"),
       PortalCategoryTabItem("account", "Account", Icons.Filled.Badge, testTag = "admin_profile_cat_account"),
       PortalCategoryTabItem(
         key = "check_update",
@@ -217,28 +209,11 @@ fun AdminStaffProfileTab(
       }
     }
 
-    if (selectedCategory == "appearance") {
-      item {
-        PortalDesignStudioSection(
-          themePreference = themePreference,
-          designConfig = designConfig,
-          onSelectThemePreference = onSelectThemePreference,
-          onUpdateDesignConfig = onUpdateDesignConfig,
-        )
-      }
-    }
-
-    if (selectedCategory == "overview" || selectedCategory == "appearance" || selectedCategory == "account") {
+    if (selectedCategory == "overview" || selectedCategory == "account") {
       item {
         PortalAppDiagnosticsCard(
           roleLabel = roleLabel,
-          onOpenDesignStudio = {
-            if (selectedCategory == "appearance") {
-              onOpenDesignStudio()
-            } else {
-              selectedCategory = "appearance"
-            }
-          },
+          onOpenDesignStudio = null,
           onCacheCleared = onFeedbackMessage,
         )
       }

@@ -85,9 +85,7 @@ class MainActivity : ComponentActivity() {
       var themePreference by remember {
         mutableStateOf(ThemePreferences.loadThemePreference(context))
       }
-      var designConfig by remember {
-        mutableStateOf(ThemePreferences.loadDesignConfig(context))
-      }
+      val designConfig = PortalDesignConfig.CuratedBest
       val systemDark = isSystemInDarkTheme()
       val isDarkTheme = when (themePreference) {
         ThemePreference.SYSTEM -> systemDark
@@ -133,10 +131,6 @@ class MainActivity : ComponentActivity() {
             themePreference = next
             ThemePreferences.saveThemePreference(context, next)
           },
-          onUpdateDesignConfig = { next ->
-            designConfig = next
-            ThemePreferences.saveDesignConfig(context, next)
-          },
         )
       }
     }
@@ -176,7 +170,6 @@ private fun AppContent(
   onScreenshotsAllowedChanged: (Boolean) -> Unit,
   onCycleTheme: () -> Unit,
   onSelectThemePreference: (ThemePreference) -> Unit,
-  onUpdateDesignConfig: (PortalDesignConfig) -> Unit,
 ) {
   val context = LocalContext.current
   val appContext = context.applicationContext
@@ -315,7 +308,6 @@ private fun AppContent(
                 openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
                 onSelectThemePreference = onSelectThemePreference,
-                onUpdateDesignConfig = onUpdateDesignConfig,
                 onSignOut = { authViewModel.signOut(context) },
               )
             }
@@ -345,7 +337,6 @@ private fun AppContent(
                 openUpdateRequestId = openUpdateRequestId,
                 onCycleTheme = onCycleTheme,
                 onSelectThemePreference = onSelectThemePreference,
-                onUpdateDesignConfig = onUpdateDesignConfig,
                 onRefreshRole = { authViewModel.refreshSessionRole() },
                 onSignOut = { authViewModel.signOut(context) },
               )

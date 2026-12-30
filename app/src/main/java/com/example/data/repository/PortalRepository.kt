@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.local.CourseFolderPath
+import com.example.data.local.CourseFolderStore
 import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
@@ -1814,6 +1816,8 @@ class PortalRepository(
     category: String,
     instructor: String,
     description: String,
+    initialFolders: List<String> = emptyList(),
+    onCourseCreated: (String) -> Unit = {},
   ): Result<Unit> {
     val cleanTitle = title.trim()
     val cleanCode = code.trim().uppercase()
@@ -1850,6 +1854,11 @@ class PortalRepository(
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       docRef.set(payload).await()
+      val normalizedFolders = initialFolders
+        .map { CourseFolderStore.normalizePath(it, "") }
+        .filter { !it.isRoot }
+        .distinctBy { it.key }
+      onCourseCreated(docRef.id)
       syncCourseCatalogEntrySafe(
         Course(
           id = docRef.id,
@@ -1863,14 +1872,25 @@ class PortalRepository(
           finalQuestionCount = 0L,
         )
       )
+      val actorDisplay = auth.currentUser?.displayName ?: "Super Admin"
       logActivity(
         actorRole = UserRole.SUPER_ADMIN,
-        actorName = auth.currentUser?.displayName ?: "Super Admin",
+        actorName = actorDisplay,
         studentId = "",
         studentEmail = "",
         action = "CREATE_COURSE",
         details = "Created course $cleanCode — $cleanTitle",
       )
+      if (normalizedFolders.isNotEmpty()) {
+        logActivity(
+          actorRole = UserRole.SUPER_ADMIN,
+          actorName = actorDisplay,
+          studentId = "",
+          studentEmail = "",
+          action = CourseFolderStore.ACTIVITY_ACTION,
+          details = CourseFolderStore.encodeBatchAddEvent(docRef.id, normalizedFolders),
+        )
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -2021,6 +2041,137 @@ class PortalRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun recordCourseFolderEvent(
+    actorName: String,
+    encodedDetails: String,
+  ): Result<Unit> {
+    return try {
+      requireUserId()
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = actorName.ifBlank { auth.currentUser?.displayName ?: "Super Admin" },
+        studentId = "",
+        studentEmail = "",
+        action = CourseFolderStore.ACTIVITY_ACTION,
+        details = encodedDetails.take(480),
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, "activity_logs")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun renameCourseFolder(
+    courseId: String,
+    oldMain: String,
+    oldSub: String,
+    newMain: String,
+    newSub: String,
+    actorName: String,
+  ): Result<Int> {
+    val oldNorm = CourseFolderStore.normalizePath(oldMain, oldSub)
+    val newNorm = CourseFolderStore.normalizePath(newMain, newSub)
+    if (oldNorm.isRoot || newNorm.isRoot) {
+      return Result.failure(IllegalArgumentException("Folder name cannot be empty"))
+    }
+    val collectionPath = "courses/$courseId/materials"
+    return try {
+      requireUserId()
+      val snap = db.collection("courses").document(courseId).collection("materials").get().await()
+      val matchingUpdates = snap.documents.mapNotNull { doc ->
+        val curMain = CourseFolderStore.sanitizeFolderName(doc.getString("mainFolderName").orEmpty())
+        val curSub = CourseFolderStore.sanitizeFolderName(doc.getString("subFolderName").orEmpty())
+        when {
+          oldNorm.subFolder.isBlank() && curMain.equals(oldNorm.mainFolder, ignoreCase = true) -> {
+            doc.reference to mapOf<String, Any>(
+              "mainFolderName" to newNorm.mainFolder,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          }
+          oldNorm.subFolder.isNotBlank() &&
+            curMain.equals(oldNorm.mainFolder, ignoreCase = true) &&
+            curSub.equals(oldNorm.subFolder, ignoreCase = true) -> {
+            doc.reference to mapOf<String, Any>(
+              "mainFolderName" to newNorm.mainFolder,
+              "subFolderName" to newNorm.subFolder,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          }
+          else -> null
+        }
+      }
+      matchingUpdates.chunked(450).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { (ref, fields) -> batch.update(ref, fields) }
+        batch.commit().await()
+      }
+      logActivity(
+        actorRole = UserRole.SUPER_ADMIN,
+        actorName = actorName.ifBlank { auth.currentUser?.displayName ?: "Super Admin" },
+        studentId = "",
+        studentEmail = "",
+        action = CourseFolderStore.ACTIVITY_ACTION,
+        details = CourseFolderStore.encodeRenameEvent(
+          courseId = courseId,
+          oldMain = oldNorm.mainFolder,
+          oldSub = oldNorm.subFolder,
+          newMain = newNorm.mainFolder,
+          newSub = newNorm.subFolder,
+        ),
+      )
+      Result.success(matchingUpdates.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, collectionPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun moveCourseMaterialToFolder(
+    courseId: String,
+    materialId: String,
+    newMainFolder: String,
+    newSubFolder: String,
+    actorName: String,
+  ): Result<Unit> {
+    val norm = CourseFolderStore.normalizePath(newMainFolder, newSubFolder)
+    val docPath = "courses/$courseId/materials/$materialId"
+    return try {
+      requireUserId()
+      val updates = mapOf<String, Any>(
+        "mainFolderName" to norm.mainFolder,
+        "subFolderName" to norm.subFolder,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      db.collection("courses").document(courseId)
+        .collection("materials").document(materialId)
+        .update(updates)
+        .await()
+      if (!norm.isRoot) {
+        runCatching {
+          logActivity(
+            actorRole = UserRole.SUPER_ADMIN,
+            actorName = actorName.ifBlank { auth.currentUser?.displayName ?: "Super Admin" },
+            studentId = "",
+            studentEmail = "",
+            action = CourseFolderStore.ACTIVITY_ACTION,
+            details = CourseFolderStore.encodeAddEvent(courseId, norm.mainFolder, norm.subFolder),
+          )
+        }
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
       Result.failure(e)
     }
   }

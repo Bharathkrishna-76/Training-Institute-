@@ -226,7 +226,19 @@ data class PortalDesignConfig(
 ) {
   companion object {
     val Default = PortalDesignConfig()
+    val CuratedBest = PortalDesignConfig(
+      palette = PortalPalettePreset.ROYAL_INDIGO,
+      designStyle = PortalDesignStyle.BENTO_EDITORIAL,
+      navLayout = PortalNavLayoutStyle.FLOATING_PILL,
+      typography = PortalTypographyPreset.MODERN_INTER,
+      corners = PortalCornerPreset.BALANCED,
+      backgroundStyle = PortalBackgroundStyle.GRADIENT_MESH,
+      density = PortalLayoutDensity.COMFORTABLE,
+      animationsEnabled = true,
+      readerComfortMode = ReaderComfortMode.DAYLIGHT,
+      readerAutoHideChrome = false,
+    )
   }
 }
 
-val LocalPortalDesignConfig = staticCompositionLocalOf { PortalDesignConfig.Default }
+val LocalPortalDesignConfig = staticCompositionLocalOf { PortalDesignConfig.CuratedBest }

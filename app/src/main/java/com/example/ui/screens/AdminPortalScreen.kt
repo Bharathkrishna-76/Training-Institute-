@@ -62,7 +62,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
@@ -157,8 +156,12 @@ import com.example.ui.components.AccentRailCard
 import com.example.ui.components.AdminFreeCoursesTab
 import com.example.ui.components.AppUpdateNotificationBanner
 import com.example.ui.components.AppUpdateNotificationHelper
+import com.example.data.local.CourseFolderPath
+import com.example.data.local.CourseFolderStore
+import com.example.ui.components.CourseFolderActionToolbar
+import com.example.ui.components.CourseFolderBreadcrumbBar
+import com.example.ui.components.CourseFolderCard
 import com.example.ui.components.CourseListSkeleton
-import com.example.ui.components.DesignStudioTopBarButton
 import com.example.ui.components.DesignerSymbolButton
 import com.example.ui.components.FreeCourseDeadlineDialog
 import com.example.ui.components.FreeCourseEditorDialog
@@ -171,7 +174,6 @@ import com.example.ui.components.PortalActionIconPill
 import com.example.ui.components.PortalClassicBottomBar
 import com.example.ui.components.PortalCurvedBottomNavBar
 import com.example.ui.components.PortalCurvedNavItem
-import com.example.ui.components.PortalDesignStudioDialog
 import com.example.ui.components.PortalFloatingPillNavBar
 import com.example.ui.components.PortalOutlinedActionButton
 import com.example.ui.components.PortalPrimaryButton
@@ -243,11 +245,10 @@ fun AdminPortalScreen(
   viewModel: AdminPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
-  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
+  designConfig: PortalDesignConfig = PortalDesignConfig.CuratedBest,
   openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
   onSelectThemePreference: (ThemePreference) -> Unit = {},
-  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
 ) {
   val context = LocalContext.current
   val isSuperAdmin = viewModel.isSuperAdmin
@@ -301,17 +302,12 @@ fun AdminPortalScreen(
   var confirmDeleteCourse by remember { mutableStateOf<Course?>(null) }
   var confirmDeleteQuestion by remember { mutableStateOf<TestQuestion?>(null) }
   var showQuickActionsSheet by remember { mutableStateOf(false) }
-  var showDesignStudioDialog by remember { mutableStateOf(false) }
-
-  if (showDesignStudioDialog) {
-    PortalDesignStudioDialog(
-      themePreference = themePreference,
-      designConfig = designConfig,
-      onSelectThemePreference = onSelectThemePreference,
-      onUpdateDesignConfig = onUpdateDesignConfig,
-      onDismiss = { showDesignStudioDialog = false },
-    )
-  }
+  var currentFolderPath by remember(selectedCourseId) { mutableStateOf(CourseFolderPath("", "")) }
+  var folderRegistryVersion by remember { mutableIntStateOf(0) }
+  var showCreateFolderDialog by remember { mutableStateOf(false) }
+  var renamingFolderTarget by remember { mutableStateOf<Pair<CourseFolderPath, Int>?>(null) }
+  var movingMaterialTarget by remember { mutableStateOf<CourseMaterial?>(null) }
+  var deletingEmptyFolderTarget by remember { mutableStateOf<CourseFolderPath?>(null) }
 
   val freeCourses = (freeCoursesState as? UiState.Success)?.data.orEmpty()
   val visibleFreeCoursesForRole = remember(freeCourses, isSuperAdmin) {
@@ -465,8 +461,29 @@ fun AdminPortalScreen(
       .mapValues { (_, list) -> list.minOf { it.scorePercent } }
   }
 
+  val allCourseLogs = (logsState as? UiState.Success)?.data.orEmpty()
+  val currentCourseMaterials = (courseMaterialsState as? UiState.Success)?.data.orEmpty()
+  val mergedCourseFolders = remember(selectedCourse?.id, folderRegistryVersion, allCourseLogs, currentCourseMaterials) {
+    val cid = selectedCourse?.id.orEmpty()
+    if (cid.isBlank()) {
+      emptyList()
+    } else {
+      val local = CourseFolderStore.loadLocalFolders(context, cid)
+      val synced = CourseFolderStore.replayFoldersFromLogs(cid, allCourseLogs)
+      CourseFolderStore.mergeAllFolders(local, synced, currentCourseMaterials)
+    }
+  }
+
   if (selectedCourse != null) {
-    BackHandler { viewModel.selectCourse(null) }
+    BackHandler {
+      when {
+        currentFolderPath.subFolder.isNotBlank() ->
+          currentFolderPath = CourseFolderPath(currentFolderPath.mainFolder, "")
+        !currentFolderPath.isRoot ->
+          currentFolderPath = CourseFolderPath("", "")
+        else -> viewModel.selectCourse(null)
+      }
+    }
   }
 
   // Dialogs
@@ -536,7 +553,19 @@ fun AdminPortalScreen(
     CreateCourseDialog(
       onConfirm = { title, code, category, instructor, description ->
         showCreateCourseDialog = false
-        viewModel.createCourse(title, code, category, instructor, description)
+        viewModel.createCourse(title, code, category, instructor, description, context = context)
+      },
+      onConfirmWithFolders = { title, code, category, instructor, description, initialFolders ->
+        showCreateCourseDialog = false
+        viewModel.createCourse(
+          title = title,
+          code = code,
+          category = category,
+          instructor = instructor,
+          description = description,
+          initialFolders = initialFolders,
+          context = context,
+        )
       },
       onDismiss = { showCreateCourseDialog = false },
     )
@@ -769,6 +798,9 @@ fun AdminPortalScreen(
   if (isSuperAdmin && showUploadMaterialDialog && selectedCourse != null) {
     UploadMaterialDialog(
       course = selectedCourse,
+      existingFolders = mergedCourseFolders,
+      initialMainFolder = currentFolderPath.mainFolder.ifBlank { selectedCourse.code },
+      initialSubFolder = currentFolderPath.subFolder,
       onUploadFile = { title, mainFolder, subFolder, uri ->
         showUploadMaterialDialog = false
         viewModel.uploadMaterialToGoogleDrive(
@@ -793,6 +825,106 @@ fun AdminPortalScreen(
         )
       },
       onDismiss = { showUploadMaterialDialog = false },
+    )
+  }
+
+  if (isSuperAdmin && showCreateFolderDialog && selectedCourse != null) {
+    CreateCourseFolderDialog(
+      parentPath = currentFolderPath,
+      onConfirm = { newFolderName ->
+        showCreateFolderDialog = false
+        val targetMain = if (currentFolderPath.isRoot) newFolderName else currentFolderPath.mainFolder
+        val targetSub = if (currentFolderPath.isRoot) "" else newFolderName
+        viewModel.createCourseFolder(context, selectedCourse, targetMain, targetSub)
+        folderRegistryVersion += 1
+      },
+      onDismiss = { showCreateFolderDialog = false },
+    )
+  }
+
+  if (isSuperAdmin && renamingFolderTarget != null && selectedCourse != null) {
+    val (targetPath, count) = renamingFolderTarget!!
+    RenameCourseFolderDialog(
+      targetPath = targetPath,
+      fileCount = count,
+      onConfirm = { newName ->
+        renamingFolderTarget = null
+        val newMain = if (targetPath.subFolder.isBlank()) newName else targetPath.mainFolder
+        val newSub = if (targetPath.subFolder.isBlank()) "" else newName
+        viewModel.renameCourseFolder(
+          context = context,
+          course = selectedCourse,
+          oldMain = targetPath.mainFolder,
+          oldSub = targetPath.subFolder,
+          newMain = newMain,
+          newSub = newSub,
+        )
+        if (currentFolderPath.mainFolder.equals(targetPath.mainFolder, ignoreCase = true) &&
+          (targetPath.subFolder.isBlank() || currentFolderPath.subFolder.equals(targetPath.subFolder, ignoreCase = true))
+        ) {
+          currentFolderPath = CourseFolderPath(
+            mainFolder = newMain,
+            subFolder = if (targetPath.subFolder.isBlank()) currentFolderPath.subFolder else newSub,
+          )
+        }
+        folderRegistryVersion += 1
+      },
+      onDismiss = { renamingFolderTarget = null },
+    )
+  }
+
+  if (isSuperAdmin && movingMaterialTarget != null && selectedCourse != null) {
+    val mat = movingMaterialTarget!!
+    MoveMaterialToFolderDialog(
+      material = mat,
+      existingFolders = mergedCourseFolders,
+      onConfirm = { targetMain, targetSub ->
+        movingMaterialTarget = null
+        viewModel.moveMaterialToFolder(
+          context = context,
+          course = selectedCourse,
+          material = mat,
+          targetMainFolder = targetMain,
+          targetSubFolder = targetSub,
+        )
+        folderRegistryVersion += 1
+      },
+      onDismiss = { movingMaterialTarget = null },
+    )
+  }
+
+  if (isSuperAdmin && deletingEmptyFolderTarget != null && selectedCourse != null) {
+    val target = deletingEmptyFolderTarget!!
+    AlertDialog(
+      onDismissRequest = { deletingEmptyFolderTarget = null },
+      title = { Text("Delete Empty Folder?") },
+      text = {
+        SecureDialogWindowFlag()
+        Text("Remove empty folder '${target.displayLabel}' from ${selectedCourse.code}?")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            deletingEmptyFolderTarget = null
+            viewModel.deleteEmptyCourseFolder(context, selectedCourse, target.mainFolder, target.subFolder)
+            if (currentFolderPath.key == target.key) {
+              currentFolderPath = if (target.subFolder.isNotBlank()) {
+                CourseFolderPath(target.mainFolder, "")
+              } else {
+                CourseFolderPath("", "")
+              }
+            }
+            folderRegistryVersion += 1
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier.testTag("confirm_delete_empty_folder_button"),
+        ) {
+          Text("Delete")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingEmptyFolderTarget = null }) { Text("Cancel") }
+      },
     )
   }
 
@@ -1118,38 +1250,6 @@ fun AdminPortalScreen(
             onClick = {
               showQuickActionsSheet = false
               selectedTab = 3
-            },
-          ),
-        )
-        CategorizedOptionTile(
-          item = CategorizedOptionItem(
-            id = "qa_design_studio",
-            title = "UI Theme & Layout Studio",
-            icon = Icons.Filled.Palette,
-            accentColor = tokens.primaryAccent,
-            testTag = "quick_action_design_studio",
-            onClick = {
-              showQuickActionsSheet = false
-              showDesignStudioDialog = true
-            },
-          ),
-        )
-        CategorizedOptionTile(
-          item = CategorizedOptionItem(
-            id = "qa_toggle_density",
-            title = if (designConfig.density == PortalLayoutDensity.COMPACT) "Switch to Comfortable Density" else "Switch to Compact Density",
-            icon = Icons.Filled.ViewCompact,
-            accentColor = tokens.cyanAccent,
-            testTag = "quick_action_toggle_density",
-            onClick = {
-              showQuickActionsSheet = false
-              val nextDensity = if (designConfig.density == PortalLayoutDensity.COMPACT) {
-                PortalLayoutDensity.COMFORTABLE
-              } else {
-                PortalLayoutDensity.COMPACT
-              }
-              onUpdateDesignConfig(designConfig.copy(density = nextDensity))
-              viewModel.postFeedback("Layout density: ${nextDensity.label}")
             },
           ),
         )
@@ -1491,14 +1591,6 @@ fun AdminPortalScreen(
           accentColor = tokens.primaryAccent,
           items = listOf(
             PortalDrawerEntry(
-              id = "sb_design_studio",
-              label = "Appearance & Layout",
-              icon = Icons.Filled.Palette,
-              accentColor = tokens.primaryAccent,
-              testTag = "sidebar_item_design_studio",
-              onClick = { closeAndRun { showDesignStudioDialog = true } },
-            ),
-            PortalDrawerEntry(
               id = "sb_profile",
               label = "Profile & Check Update",
               icon = Icons.Filled.Person,
@@ -1631,14 +1723,6 @@ fun AdminPortalScreen(
           title = "Account",
           accentColor = tokens.primaryAccent,
           items = listOf(
-            PortalDrawerEntry(
-              id = "sb_design_studio",
-              label = "Appearance & Layout",
-              icon = Icons.Filled.Palette,
-              accentColor = tokens.primaryAccent,
-              testTag = "sidebar_item_design_studio",
-              onClick = { closeAndRun { showDesignStudioDialog = true } },
-            ),
             PortalDrawerEntry(
               id = "sb_profile",
               label = "Profile & Check Update",
@@ -1773,9 +1857,6 @@ fun AdminPortalScreen(
                     )
                   }
                 }
-                DesignStudioTopBarButton(
-                  onClick = { showDesignStudioDialog = true },
-                )
                 ThemeToggleButton(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
@@ -2103,6 +2184,13 @@ fun AdminPortalScreen(
                     isSuperAdmin = isSuperAdmin,
                     course = selectedCourse,
                     materialsState = courseMaterialsState,
+                    allFolders = mergedCourseFolders,
+                    currentPath = currentFolderPath,
+                    onNavigatePath = { currentFolderPath = it },
+                    onCreateFolderClick = { showCreateFolderDialog = true },
+                    onRenameFolderClick = { path, fileCount -> renamingFolderTarget = path to fileCount },
+                    onDeleteEmptyFolderClick = { path -> deletingEmptyFolderTarget = path },
+                    onMoveMaterialClick = { mat -> movingMaterialTarget = mat },
                     onUploadClick = { showUploadMaterialDialog = true },
                     onOpenMaterial = { mat -> viewModel.openMaterial(context, mat) },
                     onDeleteMaterial = { mat -> viewModel.deleteMaterial(selectedCourse.id, mat.id) },
@@ -2309,11 +2397,6 @@ fun AdminPortalScreen(
                         )
                       },
                       onSignOut = onSignOut,
-                      themePreference = themePreference,
-                      designConfig = designConfig,
-                      onSelectThemePreference = onSelectThemePreference,
-                      onUpdateDesignConfig = onUpdateDesignConfig,
-                      onOpenDesignStudio = { showDesignStudioDialog = true },
                       onFeedbackMessage = { message -> viewModel.postFeedback(message) },
                     )
                     else -> AdminExamsAndStaffTab(
@@ -2530,14 +2613,20 @@ private fun AdminCourseMaterialsView(
   isSuperAdmin: Boolean,
   course: Course,
   materialsState: UiState<List<CourseMaterial>>,
+  allFolders: List<CourseFolderPath>,
+  currentPath: CourseFolderPath,
+  onNavigatePath: (CourseFolderPath) -> Unit,
+  onCreateFolderClick: () -> Unit,
+  onRenameFolderClick: (CourseFolderPath, Int) -> Unit,
+  onDeleteEmptyFolderClick: (CourseFolderPath) -> Unit,
+  onMoveMaterialClick: (CourseMaterial) -> Unit,
   onUploadClick: () -> Unit,
   onOpenMaterial: (CourseMaterial) -> Unit,
   onDeleteMaterial: (CourseMaterial) -> Unit,
 ) {
   val tokens = LocalPortalGlassTokens.current
-  var selectedFolderTab by remember(course.id) { mutableStateOf("ALL") }
-
   val metrics = currentPortalLayoutMetrics()
+
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
@@ -2551,7 +2640,7 @@ private fun AdminCourseMaterialsView(
         accentColor = tokens.primaryAccent,
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
             text = "${course.code} • ${course.category} • ${course.enrolledEmails.size} enrolled students",
             style = MaterialTheme.typography.labelSmall,
@@ -2569,29 +2658,25 @@ private fun AdminCourseMaterialsView(
             style = MaterialTheme.typography.labelMedium,
             color = Color.White.copy(alpha = 0.86f),
           )
-          if (isSuperAdmin) {
-            Surface(
-              onClick = onUploadClick,
-              shape = RoundedCornerShape(12.dp),
-              color = Color.White,
-              contentColor = tokens.primaryButtonBg,
-              modifier = Modifier.testTag("course_upload_material_button"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(
-                  text = "Upload Notes (Max 250 MB)",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-            }
-          }
         }
+      }
+    }
+
+    item {
+      CourseFolderBreadcrumbBar(
+        courseCode = course.code,
+        currentPath = currentPath,
+        onNavigate = onNavigatePath,
+      )
+    }
+
+    if (isSuperAdmin) {
+      item {
+        CourseFolderActionToolbar(
+          currentPath = currentPath,
+          onCreateFolderClick = onCreateFolderClick,
+          onUploadHereClick = onUploadClick,
+        )
       }
     }
 
@@ -2606,71 +2691,77 @@ private fun AdminCourseMaterialsView(
       }
       is UiState.Success -> {
         val materials = materialsState.data
-        if (materials.isEmpty()) {
+        val childFolders = CourseFolderStore.childFoldersAt(currentPath, allFolders, materials)
+        val directFiles = CourseFolderStore.materialsDirectlyAt(currentPath, materials)
+
+        if (childFolders.isNotEmpty()) {
+          item {
+            Text(
+              text = "Folders (${childFolders.size})",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 2.dp),
+            )
+          }
+          items(childFolders, key = { "folder_${it.path.key}" }) { folderEntry ->
+            CourseFolderCard(
+              entry = folderEntry,
+              onOpenClick = { onNavigatePath(folderEntry.path) },
+              onRenameClick = if (isSuperAdmin) {
+                { onRenameFolderClick(folderEntry.path, folderEntry.fileCount) }
+              } else {
+                null
+              },
+              onDeleteEmptyClick = if (isSuperAdmin) {
+                { onDeleteEmptyFolderClick(folderEntry.path) }
+              } else {
+                null
+              },
+            )
+          }
+        }
+
+        if (directFiles.isNotEmpty()) {
+          item {
+            Text(
+              text = "Files (${directFiles.size})",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 4.dp),
+            )
+          }
+          items(directFiles, key = { it.id }) { mat ->
+            MaterialItemCard(
+              material = mat,
+              isLocked = false,
+              onOpenClick = { onOpenMaterial(mat) },
+              onMoveClick = if (isSuperAdmin) {
+                { onMoveMaterialClick(mat) }
+              } else {
+                null
+              },
+              onDeleteClick = if (isSuperAdmin) {
+                { onDeleteMaterial(mat) }
+              } else {
+                null
+              },
+            )
+          }
+        }
+
+        if (childFolders.isEmpty() && directFiles.isEmpty()) {
           item {
             TonalInsetCard(modifier = Modifier.fillMaxWidth()) {
               Text(
-                text = "No study materials uploaded to this course yet.",
+                text = if (currentPath.isRoot) {
+                  "No folders or study materials yet. Create a folder or upload files to get started."
+                } else {
+                  "This folder is empty. Tap Upload Here to place files inside '${currentPath.displayLabel}'."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(20.dp),
-              )
-            }
-          }
-        } else {
-          val groupedFolders = materials.groupBy {
-            it.folderPathLabel().ifBlank { "Course Root" }
-          }
-          if (groupedFolders.size > 1) {
-            val folderTabs = listOf(
-              PortalCategoryTabItem("ALL", "All Folders", Icons.Filled.Folder, badgeCount = materials.size)
-            ) + groupedFolders.map { (folderLabel, list) ->
-              PortalCategoryTabItem(folderLabel, folderLabel, Icons.Filled.Folder, badgeCount = list.size)
-            }
-            item {
-              PortalCategoryTabStrip(
-                tabs = folderTabs,
-                selectedKey = if (selectedFolderTab in groupedFolders.keys) selectedFolderTab else "ALL",
-                onSelect = { selectedFolderTab = it },
-                modifier = Modifier.testTag("admin_material_folder_tabs"),
-              )
-            }
-          }
-          val visibleFolders = if (selectedFolderTab == "ALL" || selectedFolderTab !in groupedFolders.keys) {
-            groupedFolders
-          } else {
-            groupedFolders.filterKeys { it == selectedFolderTab }
-          }
-          visibleFolders.forEach { (folderLabel, folderMaterials) ->
-            item(key = "admin_folder_$folderLabel") {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 4.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Folder,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(16.dp),
-                )
-                Text(
-                  text = "$folderLabel (${folderMaterials.size})",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-              }
-            }
-            items(folderMaterials, key = { it.id }) { mat ->
-              MaterialItemCard(
-                material = mat,
-                isLocked = false,
-                onOpenClick = { onOpenMaterial(mat) },
-                onDeleteClick = if (isSuperAdmin) {
-                  { onDeleteMaterial(mat) }
-                } else {
-                  null
-                },
               )
             }
           }

@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.CourseFolderStore
 import com.example.data.model.ActivityLog
 import com.example.data.model.AppUpdateRelease
 import com.example.data.model.Course
@@ -835,15 +836,165 @@ class AdminPortalViewModel(
     category: String,
     instructor: String,
     description: String,
+    initialFolders: List<String> = emptyList(),
+    context: Context? = null,
   ) {
     if (!isSuperAdmin || isActionBusy()) return
     viewModelScope.launch {
       _actionState.value = AdminActionState.Busy("Creating course...")
-      val result = portalRepository.createCourse(title, code, category, instructor, description)
+      val result = portalRepository.createCourse(
+        title = title,
+        code = code,
+        category = category,
+        instructor = instructor,
+        description = description,
+        initialFolders = initialFolders,
+        onCourseCreated = { createdCourseId ->
+          if (context != null && initialFolders.isNotEmpty()) {
+            val paths = initialFolders
+              .map { CourseFolderStore.normalizePath(it, "") }
+              .filter { !it.isRoot }
+            CourseFolderStore.saveLocalFolders(context, createdCourseId, paths)
+          }
+        },
+      )
       _actionState.value = result.fold(
-        onSuccess = { AdminActionState.Feedback("Course created.") },
+        onSuccess = {
+          val suffix = if (initialFolders.isNotEmpty()) " with ${initialFolders.size} folder(s)" else ""
+          AdminActionState.Feedback("Course created$suffix.")
+        },
         onFailure = {
           AdminActionState.Feedback(it.localizedMessage ?: "Failed to create course", isError = true)
+        },
+      )
+    }
+  }
+
+  fun createCourseFolder(
+    context: Context,
+    course: Course,
+    mainFolder: String,
+    subFolder: String = "",
+  ) {
+    if (!isSuperAdmin || isActionBusy()) return
+    val norm = CourseFolderStore.normalizePath(mainFolder, subFolder)
+    if (norm.isRoot) {
+      _actionState.value = AdminActionState.Feedback("Enter a valid folder name.", isError = true)
+      return
+    }
+    viewModelScope.launch {
+      CourseFolderStore.addLocalFolder(context, course.id, norm.mainFolder, norm.subFolder)
+      val result = portalRepository.recordCourseFolderEvent(
+        actorName = actorName,
+        encodedDetails = CourseFolderStore.encodeAddEvent(course.id, norm.mainFolder, norm.subFolder),
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Folder '${norm.displayLabel}' created.") },
+        onFailure = {
+          AdminActionState.Feedback(
+            "Folder saved locally; cloud sync pending: ${it.localizedMessage ?: "Error"}",
+            isError = true,
+          )
+        },
+      )
+    }
+  }
+
+  fun renameCourseFolder(
+    context: Context,
+    course: Course,
+    oldMain: String,
+    oldSub: String,
+    newMain: String,
+    newSub: String,
+  ) {
+    if (!isSuperAdmin || isActionBusy()) return
+    val newNorm = CourseFolderStore.normalizePath(newMain, newSub)
+    if (newNorm.isRoot) {
+      _actionState.value = AdminActionState.Feedback("Folder name cannot be empty.", isError = true)
+      return
+    }
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Renaming folder...")
+      val result = portalRepository.renameCourseFolder(
+        courseId = course.id,
+        oldMain = oldMain,
+        oldSub = oldSub,
+        newMain = newNorm.mainFolder,
+        newSub = newNorm.subFolder,
+        actorName = actorName,
+      )
+      if (result.isSuccess) {
+        CourseFolderStore.renameLocalFolder(
+          context = context,
+          courseId = course.id,
+          oldMain = oldMain,
+          oldSub = oldSub,
+          newMain = newNorm.mainFolder,
+          newSub = newNorm.subFolder,
+        )
+      }
+      _actionState.value = result.fold(
+        onSuccess = { count ->
+          val suffix = if (count > 0) " ($count file(s) updated)" else ""
+          AdminActionState.Feedback("Renamed to '${newNorm.displayLabel}'$suffix.")
+        },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to rename folder", isError = true)
+        },
+      )
+    }
+  }
+
+  fun deleteEmptyCourseFolder(
+    context: Context,
+    course: Course,
+    mainFolder: String,
+    subFolder: String = "",
+  ) {
+    if (!isSuperAdmin || isActionBusy()) return
+    val norm = CourseFolderStore.normalizePath(mainFolder, subFolder)
+    if (norm.isRoot) return
+    viewModelScope.launch {
+      CourseFolderStore.removeLocalFolder(context, course.id, norm.mainFolder, norm.subFolder)
+      val result = portalRepository.recordCourseFolderEvent(
+        actorName = actorName,
+        encodedDetails = CourseFolderStore.encodeDeleteEvent(course.id, norm.mainFolder, norm.subFolder),
+      )
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Removed empty folder '${norm.displayLabel}'.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to remove folder", isError = true)
+        },
+      )
+    }
+  }
+
+  fun moveMaterialToFolder(
+    context: Context,
+    course: Course,
+    material: CourseMaterial,
+    targetMainFolder: String,
+    targetSubFolder: String = "",
+  ) {
+    if (!isSuperAdmin || isActionBusy()) return
+    val norm = CourseFolderStore.normalizePath(targetMainFolder, targetSubFolder)
+    viewModelScope.launch {
+      _actionState.value = AdminActionState.Busy("Moving file...")
+      val result = portalRepository.moveCourseMaterialToFolder(
+        courseId = course.id,
+        materialId = material.id,
+        newMainFolder = norm.mainFolder,
+        newSubFolder = norm.subFolder,
+        actorName = actorName,
+      )
+      if (result.isSuccess && !norm.isRoot) {
+        CourseFolderStore.addLocalFolder(context, course.id, norm.mainFolder, norm.subFolder)
+      }
+      _actionState.value = result.fold(
+        onSuccess = { AdminActionState.Feedback("Moved '${material.title}' to ${norm.displayLabel}.") },
+        onFailure = {
+          AdminActionState.Feedback(it.localizedMessage ?: "Failed to move file", isError = true)
         },
       )
     }

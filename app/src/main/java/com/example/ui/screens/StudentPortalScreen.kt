@@ -60,7 +60,6 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
@@ -193,8 +192,11 @@ import com.example.ui.components.AuroraBackground
 import com.example.ui.components.CategorizedOptionItem
 import com.example.ui.components.CategorizedOptionsSection
 import com.example.ui.components.CategorySectionHeader
+import com.example.data.local.CourseFolderPath
+import com.example.data.local.CourseFolderStore
+import com.example.ui.components.CourseFolderBreadcrumbBar
+import com.example.ui.components.CourseFolderCard
 import com.example.ui.components.CourseSummaryCard
-import com.example.ui.components.DesignStudioTopBarButton
 import com.example.ui.components.DesignerSymbolButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InAppDocumentPreviewDialog
@@ -208,8 +210,6 @@ import com.example.ui.components.PortalCategoryTabStrip
 import com.example.ui.components.PortalClassicBottomBar
 import com.example.ui.components.PortalCurvedBottomNavBar
 import com.example.ui.components.PortalCurvedNavItem
-import com.example.ui.components.PortalDesignStudioDialog
-import com.example.ui.components.PortalDesignStudioSection
 import com.example.ui.components.PortalDrawerCategory
 import com.example.ui.components.PortalDrawerEntry
 import com.example.ui.components.PortalExportHelper
@@ -229,7 +229,6 @@ import com.example.ui.components.WelcomeAchievementBanner
 import com.example.ui.components.bounceClick
 import com.example.ui.components.openAppUpdateLink
 import com.example.ui.components.portalDockItemColors
-import com.example.ui.theme.LocalPortalDesignConfig
 import com.example.ui.theme.LocalPortalGlassTokens
 import com.example.ui.theme.PortalDesignConfig
 import com.example.ui.theme.PortalNavLayoutStyle
@@ -256,11 +255,10 @@ fun StudentPortalScreen(
   viewModel: StudentPortalViewModel,
   onSignOut: () -> Unit,
   themePreference: ThemePreference = ThemePreference.SYSTEM,
-  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
+  designConfig: PortalDesignConfig = PortalDesignConfig.CuratedBest,
   openUpdateRequestId: Int = 0,
   onCycleTheme: () -> Unit = {},
   onSelectThemePreference: (ThemePreference) -> Unit = {},
-  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
   onRefreshRole: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -285,21 +283,10 @@ fun StudentPortalScreen(
   var autoStartUpdateDownload by remember { mutableStateOf(false) }
   var isCheckingUpdates by remember { mutableStateOf(false) }
   var showGlobalFocusTimer by remember { mutableStateOf(false) }
-  var showDesignStudioDialog by remember { mutableStateOf(false) }
   var webRegistrationFreeCourse by remember { mutableStateOf<FreeCourse?>(null) }
   var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
   val snackbarHostState = remember { SnackbarHostState() }
   val coroutineScope = rememberCoroutineScope()
-
-  if (showDesignStudioDialog) {
-    PortalDesignStudioDialog(
-      themePreference = themePreference,
-      designConfig = designConfig,
-      onSelectThemePreference = onSelectThemePreference,
-      onUpdateDesignConfig = onUpdateDesignConfig,
-      onDismiss = { showDesignStudioDialog = false },
-    )
-  }
 
   if (webRegistrationFreeCourse != null) {
     FreeCourseWebRegistrationDialog(
@@ -549,14 +536,6 @@ fun StudentPortalScreen(
           accentColor = tokens.primaryAccent,
           items = listOf(
             PortalDrawerEntry(
-              id = "stu_sb_design_studio",
-              label = "Appearance & Layout",
-              icon = Icons.Filled.Palette,
-              accentColor = tokens.primaryAccent,
-              testTag = "sidebar_item_design_studio",
-              onClick = { closeAndRun { showDesignStudioDialog = true } },
-            ),
-            PortalDrawerEntry(
               id = "stu_sb_profile",
               label = "Profile & Check Update",
               icon = Icons.Filled.Person,
@@ -678,9 +657,6 @@ fun StudentPortalScreen(
                 }
               },
               actions = {
-                DesignStudioTopBarButton(
-                  onClick = { showDesignStudioDialog = true },
-                )
                 ThemeToggleButton(
                   themePreference = themePreference,
                   onCycleTheme = onCycleTheme,
@@ -1104,11 +1080,6 @@ fun StudentPortalScreen(
                         }
                       },
                       onSignOut = onSignOut,
-                      themePreference = themePreference,
-                      designConfig = designConfig,
-                      onSelectThemePreference = onSelectThemePreference,
-                      onUpdateDesignConfig = onUpdateDesignConfig,
-                      onOpenDesignStudio = { showDesignStudioDialog = true },
                       onFeedbackMessage = { msg ->
                         coroutineScope.launch {
                           snackbarHostState.showSnackbar(msg)
@@ -2759,7 +2730,15 @@ private fun StudentCourseMaterialsContent(
   onRefreshMaterials: () -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
-  var selectedFolderTab by remember(course.id) { mutableStateOf("ALL") }
+  var currentPath by remember(course.id) { mutableStateOf(CourseFolderPath("", "")) }
+
+  BackHandler(enabled = !currentPath.isRoot) {
+    currentPath = if (currentPath.subFolder.isNotBlank()) {
+      CourseFolderPath(currentPath.mainFolder, "")
+    } else {
+      CourseFolderPath("", "")
+    }
+  }
 
   val metrics = currentPortalLayoutMetrics()
   LazyColumn(
@@ -2915,51 +2894,48 @@ private fun StudentCourseMaterialsContent(
             }
           }
         } else {
-          val groupedFolders = materials.groupBy {
-            it.folderPathLabel().ifBlank { "Course Root" }
-          }
-          if (groupedFolders.size > 1) {
-            val folderTabs = listOf(
-              PortalCategoryTabItem("ALL", "All Folders", Icons.Filled.Folder, badgeCount = materials.size)
-            ) + groupedFolders.map { (folderLabel, list) ->
-              PortalCategoryTabItem(folderLabel, folderLabel, Icons.Filled.Folder, badgeCount = list.size)
-            }
+          val allFolders = CourseFolderStore.mergeAllFolders(emptyList(), emptyList(), materials)
+          if (allFolders.isNotEmpty()) {
             item {
-              PortalCategoryTabStrip(
-                tabs = folderTabs,
-                selectedKey = if (selectedFolderTab in groupedFolders.keys) selectedFolderTab else "ALL",
-                onSelect = { selectedFolderTab = it },
-                modifier = Modifier.testTag("student_material_folder_tabs"),
+              CourseFolderBreadcrumbBar(
+                courseCode = course.code,
+                currentPath = currentPath,
+                onNavigate = { currentPath = it },
               )
             }
           }
-          val visibleFolders = if (selectedFolderTab == "ALL" || selectedFolderTab !in groupedFolders.keys) {
-            groupedFolders
-          } else {
-            groupedFolders.filterKeys { it == selectedFolderTab }
-          }
-          visibleFolders.forEach { (folderLabel, folderMaterials) ->
-            item(key = "student_folder_$folderLabel") {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 4.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Folder,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(16.dp),
-                )
-                Text(
-                  text = "$folderLabel (${folderMaterials.size})",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-              }
+          val childFolders = CourseFolderStore.childFoldersAt(currentPath, allFolders, materials)
+          val directFiles = CourseFolderStore.materialsDirectlyAt(currentPath, materials)
+
+          if (childFolders.isNotEmpty()) {
+            item {
+              Text(
+                text = "Folders (${childFolders.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+              )
             }
-            items(folderMaterials, key = { it.id }) { mat ->
+            items(childFolders, key = { "student_folder_${it.path.key}" }) { folderEntry ->
+              CourseFolderCard(
+                entry = folderEntry,
+                onOpenClick = { currentPath = folderEntry.path },
+              )
+            }
+          }
+
+          if (directFiles.isNotEmpty()) {
+            item {
+              Text(
+                text = "Files (${directFiles.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+              )
+            }
+            items(directFiles, key = { it.id }) { mat ->
               MaterialItemCard(
                 material = mat,
                 isLocked = isLicenseBlocked,
@@ -3055,7 +3031,7 @@ private fun PendingEnrollmentCard(
         fontWeight = FontWeight.Bold,
       )
       Text(
-        text = "Signed in as $email. Ask your institute administrator to add this email to the staff or student roster, then tap Refresh Access.",
+        text = "Signed in as $email. Ask your institute administrator to add this email to the student roster, then tap Refresh Access.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -3099,11 +3075,6 @@ private fun StudentProfileTab(
   onInstallUpdate: (String) -> Unit = {},
   onCheckUpdates: () -> Unit = {},
   onSignOut: () -> Unit,
-  themePreference: ThemePreference = ThemePreference.SYSTEM,
-  designConfig: PortalDesignConfig = LocalPortalDesignConfig.current,
-  onSelectThemePreference: (ThemePreference) -> Unit = {},
-  onUpdateDesignConfig: (PortalDesignConfig) -> Unit = {},
-  onOpenDesignStudio: () -> Unit = {},
   onFeedbackMessage: (String) -> Unit = {},
 ) {
   val tokens = LocalPortalGlassTokens.current
@@ -3113,7 +3084,6 @@ private fun StudentProfileTab(
   val profileCategoryTabs = remember(hasUpdate) {
     listOf(
       PortalCategoryTabItem("all", "Overview", Icons.Filled.Dashboard, testTag = "profile_cat_all"),
-      PortalCategoryTabItem("appearance", "Appearance", Icons.Filled.Palette, testTag = "profile_cat_appearance"),
       PortalCategoryTabItem("academic", "Enrollment", Icons.Filled.Badge, testTag = "profile_cat_academic"),
       PortalCategoryTabItem(
         key = "updates",
@@ -3233,28 +3203,11 @@ private fun StudentProfileTab(
       }
     }
 
-    if (selectedProfileCategory == "appearance") {
-      item {
-        PortalDesignStudioSection(
-          themePreference = themePreference,
-          designConfig = designConfig,
-          onSelectThemePreference = onSelectThemePreference,
-          onUpdateDesignConfig = onUpdateDesignConfig,
-        )
-      }
-    }
-
-    if (selectedProfileCategory == "all" || selectedProfileCategory == "appearance" || selectedProfileCategory == "academic") {
+    if (selectedProfileCategory == "all" || selectedProfileCategory == "academic") {
       item {
         PortalAppDiagnosticsCard(
           roleLabel = "Student Learner",
-          onOpenDesignStudio = {
-            if (selectedProfileCategory == "appearance") {
-              onOpenDesignStudio()
-            } else {
-              selectedProfileCategory = "appearance"
-            }
-          },
+          onOpenDesignStudio = null,
           onCacheCleared = onFeedbackMessage,
         )
       }

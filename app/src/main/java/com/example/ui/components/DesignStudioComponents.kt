@@ -1020,7 +1020,7 @@ fun PortalDesignStudioSection(
 @Composable
 fun PortalAppDiagnosticsCard(
   roleLabel: String,
-  onOpenDesignStudio: () -> Unit,
+  onOpenDesignStudio: (() -> Unit)? = null,
   onCacheCleared: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -1113,16 +1113,18 @@ fun PortalAppDiagnosticsCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        PortalSoftActionButton(
-          onClick = onOpenDesignStudio,
-          accentColor = tokens.primaryAccent,
-          modifier = Modifier
-            .weight(1f)
-            .testTag("diagnostics_open_studio_button"),
-        ) {
-          Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(Modifier.width(6.dp))
-          Text("UI Studio", maxLines = 1)
+        if (onOpenDesignStudio != null) {
+          PortalSoftActionButton(
+            onClick = onOpenDesignStudio,
+            accentColor = tokens.primaryAccent,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("diagnostics_open_studio_button"),
+          ) {
+            Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("UI Studio", maxLines = 1)
+          }
         }
         PortalOutlinedActionButton(
           onClick = {
